@@ -94,7 +94,8 @@ pub fn show_about(ctx: &egui::Context, support: &mut Support) {
         .resizable(false)
         .order(egui::Order::Foreground)
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-        .fixed_size(vec2(max_w, 0.0))
+        .default_width(max_w)
+        .max_width(max_w)
         .max_height(max_h)
         .frame(
             egui::Frame::window(&ctx.style())
@@ -104,6 +105,7 @@ pub fn show_about(ctx: &egui::Context, support: &mut Support) {
                 .inner_margin(egui::Margin::same(16)),
         )
         .show(ctx, |ui| {
+            ui.set_width(max_w - 32.0);
             ui.horizontal(|ui| {
                 let (hr, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
                 kit::paint_heart(ui.painter(), hr.center(), 18.0, theme::HEART);
@@ -117,7 +119,7 @@ pub fn show_about(ctx: &egui::Context, support: &mut Support) {
             ui.add_space(6.0);
 
             ScrollArea::vertical()
-                .max_height((max_h - 92.0).max(120.0))
+                .max_height((max_h - 96.0).max(160.0))
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -316,7 +318,8 @@ pub fn show_updater(ctx: &egui::Context, updater: &mut Updater) {
         .resizable(false)
         .order(egui::Order::Foreground)
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-        .fixed_size(vec2(max_w, 0.0))
+        .default_width(max_w)
+        .max_width(max_w)
         .max_height(max_h)
         .frame(
             egui::Frame::window(&ctx.style())
@@ -326,6 +329,7 @@ pub fn show_updater(ctx: &egui::Context, updater: &mut Updater) {
                 .inner_margin(egui::Margin::same(16)),
         )
         .show(ctx, |ui| {
+            ui.set_width(max_w - 32.0);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Updates").size(20.0).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -336,7 +340,7 @@ pub fn show_updater(ctx: &egui::Context, updater: &mut Updater) {
             });
             ui.add_space(6.0);
             ScrollArea::vertical()
-                .max_height((max_h - 92.0).max(120.0))
+                .max_height((max_h - 96.0).max(160.0))
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
