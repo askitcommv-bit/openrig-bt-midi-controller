@@ -6,7 +6,7 @@ Built in the OpenRig dark visual design language so it feels right at home along
 
 <p align="center"><img src="android/icon-512.png" width="160" alt="OpenRig BT MIDI Controller icon"></p>
 
-**[Support OpenRig BT MIDI Controller](https://askit.fun/btmidi/support/)**: Free, open source, no ads and no tracking.
+**[Website & guide](https://askit.fun/btmidi/)** | **[Latest release](https://github.com/askitcommv-bit/openrig-bt-midi-controller/releases/latest)** | **[Support OpenRig BT MIDI Controller](https://askit.fun/btmidi/support/)**: Free, open source, no ads and no tracking.
 
 ## Download
 
@@ -14,9 +14,9 @@ Android 8.0 or later, on a phone or tablet with Bluetooth LE peripheral support 
 
 1. Open the **[latest release](https://github.com/askitcommv-bit/openrig-bt-midi-controller/releases/latest)** on your phone and download `OpenRig-BT-MIDI-Controller-vX.Y.Z.apk`.
 2. Open it to install (Android asks once to allow installs from your browser or file manager).
-3. Open **OpenRig BT MIDI** and allow **Nearby devices** (Android's Bluetooth permission; never used for location).
+3. Open **OpenRig BT MIDI Controller** and allow **Nearby devices** (Android's Bluetooth permission; never used for location).
 
-Each APK ships with a `.sha256` sidecar. The app checks GitHub for updates on startup (and once a day in use), verifies SHA-256 checksums, package ID, versionCode, and signing certificate, and installs updates via Android's `PackageInstaller`. Use Settings > **Updates...** to check manually.
+Each APK ships with a `.sha256` sidecar and is signed with the persistent **OpenRig BT MIDI Controller** release key. The app checks GitHub for updates on startup (and once a day in use), verifies SHA-256 checksums, package ID (`com.askit.btmidicontroller`), `versionCode`, and signing certificate, and installs updates via Android's `PackageInstaller`. Use Settings > **Updates...** to check manually.
 
 ## Connect to any BLE MIDI host
 
@@ -36,12 +36,14 @@ Multiple hosts can connect simultaneously. A foreground service notification kee
 ## Features
 
 - **Universal controls:** pads (momentary or toggle; CC on/off values, notes with velocity, program change with optional bank select, page switching), sliders/faders and knobs (CC with custom ranges, 14-bit CC, pitch bend, channel pressure, optional spring-back), XY pads (two continuous axes at once), text labels/dividers, and **IMU tilt** (pitch/roll sensor mapped to CC or pitch bend).
-- **Bidirectional host feedback:** when the host sends back a matching CC, note, or program change, pads and controls update to reflect the host's live state.
-- **Custom layouts & configurable grid:** unlimited multi-page landscape or portrait layouts. Tap **Edit** (with an optional 1-second hold stage lock in Settings) to add, drag, freely resize, copy, delete, snap to a configurable `2-96` column grid, undo/redo, and customize labels, colors, and MIDI messages.
-- **Built-in templates:** starts with **Footswitch** (4 big switches on CC 20-23, matching OpenRig's out-of-the-box mapping), plus Footswitch + Expression, 16-Preset Grid, Mixer, Knob Bank, Two-Page Performance, and Blank templates.
-- **Live wireless signal indicator:** 4-bar BLE RSSI signal quality meter in Play mode and per-host signal readout (`dBm`) in Settings > Bluetooth.
-- **Backup, restore, export & share:** back up all your layouts at once to a `.btmidi-backup.json` file (or export/share individual `.btmidi.json` layouts), and restore or import them directly from Android Files or the share sheet.
-- **Low latency:** immediate notify when idle, packet coalescing for continuous faders/knobs, and optional 7.5 ms low-latency connection interval request.
+- **Bidirectional host feedback:** when the host sends back a matching CC, note, or program change, pads and controls update live to reflect your rig's state.
+- **Multi-page layouts & swipe navigation:** unlimited pages per layout, with optional horizontal swipe left/right to switch pages (toggleable in Settings > Playing) plus placeable `Prev`, `Next`, and direct `Page N` buttons on the grid.
+- **Custom layouts & configurable grid:** landscape or portrait layouts. Tap **Edit** (with an optional 1-second hold stage lock in Settings) to add, drag, freely resize, copy, delete, snap to a configurable `2-96` column grid, undo/redo, and customize labels, colors, and MIDI messages.
+- **Built-in multi-page templates:** starts with **Footswitch** (4 big switches on CC 20-23 on Page 1 matching OpenRig's out-of-the-box mapping, plus Page 2 and bottom page-switch blocks), along with Footswitch + Expression, 16-Preset Grid, Mixer, Knob Bank, Two-Page Performance, and Blank templates.
+- **Live stage status bar:** 4-bar BLE RSSI signal quality meter (plus per-host `dBm` readout in Settings > Bluetooth) and a clean battery percentage + charging icon so you always know link quality and remaining power at a glance.
+- **Backup, restore, export & share:** back up all layouts at once to a `.btmidi-backup.json` file (or export/share individual `.btmidi.json` layouts), and restore or import them directly from Android Files or the share sheet.
+- **Low latency & reliable reconnect:** immediate notify when idle, packet coalescing for continuous faders/knobs, optional 7.5 ms low-latency connection interval request, and clean GATT cleanup on host disconnect or app restart.
+- **Built-in supporter wall & zero tracking:** no ads, no accounts, no analytics, and zero network traffic at startup except optional update checks; tap the heart icon to open the offline-cached Supporter & About modal.
 
 ## Build from source
 
@@ -54,8 +56,11 @@ cargo test
 # Desktop UI preview (no Bluetooth)
 cargo run --bin bt-midi-preview -- --portrait
 
-# Build signed Android APK (and install via adb)
+# Build Android APK (debug-signed unless packaging/keystore.properties is configured)
 powershell -ExecutionPolicy Bypass -File packaging\build-apk.ps1 -Install
+
+# Build release-signed APK (requires release keystore)
+powershell -ExecutionPolicy Bypass -File packaging\build-apk.ps1 -Release
 ```
 
 See [packaging/README.md](packaging/README.md) for SDK/NDK/signing setup, and [TESTING.md](TESTING.md) plus `tools/ble-midi-probe/probe.py` for real-device Bluetooth latency testing.
