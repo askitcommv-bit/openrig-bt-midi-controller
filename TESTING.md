@@ -13,7 +13,7 @@ About 15 minutes. You need:
 
 ```powershell
 adb -s $P install -r dist/OpenRig-BT-Midi-v0.1.0-android.N.apk
-adb -s $P shell am start -n fun.askit.openrig.btmidi/fun.askit.openrig.btmidi.platform.OpenRigActivity
+adb -s $P shell am start -n com.askit.btmidicontroller/com.askit.btmidicontroller.platform.OpenRigActivity
 ```
 
 Allow **Nearby devices** and notifications. Status reads **Waiting for a host**. Settings > Bluetooth shows the name hosts will list it under. Rename it if needed (up to 29 UTF-8 bytes so the full name fits in BLE scan responses).
@@ -25,7 +25,7 @@ Connect from your BLE MIDI host (OpenRig, Audio MIDI Setup on macOS, GarageBand 
 - Default layout (Footswitch, A-D on CC 20-23) sends CC 20-23 on channel 1.
 - Lights: if the host sends the CC back, the pad stays lit with it.
 - Background: press Home, wait 1 minute, return; the link stays up while the notification is active. Tap **Stop** on the notification to end it.
-- Reconnect: `adb -s $P shell am force-stop fun.askit.openrig.btmidi`, reopen; hosts reconnect by Bluetooth name.
+- Reconnect: `adb -s $P shell am force-stop com.askit.btmidicontroller`, reopen; hosts reconnect by Bluetooth name.
 
 ## 3. Touch-to-air latency (3 min per setting)
 
@@ -33,7 +33,7 @@ Turn on Settings > Playing > **Send-time readout**, then in two terminals:
 
 ```powershell
 adb -s $P shell getevent -lt > touches.txt
-adb -s $P logcat -c; adb -s $P logcat --pid=(adb -s $P shell pidof fun.askit.openrig.btmidi) > log.txt
+adb -s $P logcat -c; adb -s $P logcat --pid=(adb -s $P shell pidof com.askit.btmidicontroller) > log.txt
 ```
 
 Tap pad A about 30 times, spaced out (under 3 taps/sec). Stop both and run:

@@ -1,7 +1,7 @@
 """Touch-to-air latency of OpenRig BT Midi, from two captures on the phone:
 
     adb shell getevent -lt > touches.txt      (the kernel's touch events, with timestamps)
-    adb logcat --pid=<pidof fun.askit.openrig.btmidi> > log.txt
+    adb logcat --pid=<pidof com.askit.btmidicontroller> > log.txt
                                               (with Settings > Send-time readout on: one
                                                "notify ... mono_us= wall_us=" line per packet)
 

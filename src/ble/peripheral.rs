@@ -1,6 +1,6 @@
 //! This device as a Bluetooth LE MIDI peripheral (a BLE MIDI controller other devices connect to).
 //!
-//! The Java helper `fun.askit.openrig.midi.OpenRigBlePeripheral` (in the app's APK) runs the GATT
+//! The Java helper `com.askit.btmidicontroller.ble.OpenRigBlePeripheral` (in the app's APK) runs the GATT
 //! server and the advertising; this side builds the BLE MIDI packets ([`crate::bluetooth::packet`]), keeps
 //! the flow control and hands the app what hosts send back.
 //!
@@ -16,7 +16,7 @@
 //! - [`set_echo`]: a latency test. Every packet a host writes goes straight back to the
 //!   subscribed hosts as a notification, unchanged, from the Bluetooth write callback (no UI on
 //!   the way), so a host times the round trip on its own clock (`tools/ble-midi-probe`).
-//! - The app's manifest can declare `fun.askit.openrig.midi.OpenRigBleService` (see its Javadoc)
+//! - The app's manifest can declare `com.askit.btmidicontroller.ble.OpenRigBleService` (see its Javadoc)
 //!   so the link survives the app going to the background.
 
 use crate::ble::packet::{self, Decoder, OutQueue};
@@ -29,7 +29,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 /// The Java helper's class name.
-pub const JAVA_CLASS: &str = "fun.askit.openrig.btmidi.ble.OpenRigBlePeripheral";
+pub const JAVA_CLASS: &str = "com.askit.btmidicontroller.ble.OpenRigBlePeripheral";
 
 /// Registers the running Activity for Bluetooth permission and enable prompts.
 ///

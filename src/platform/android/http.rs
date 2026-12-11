@@ -66,7 +66,7 @@ pub(crate) fn get(req: &HttpRequest) -> Result<HttpResponse, String> {
             .call_static_method(
                 super::jvm::class(&j.http),
                 "request",
-                "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BZIII)Lfun/askit/openrig/btmidi/platform/OpenRigHttp$Response;",
+                "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BZIII)Lcom/askit/btmidicontroller/platform/OpenRigHttp$Response;",
                 &[
                     JValue::Object(&method),
                     JValue::Object(&url),
@@ -107,7 +107,7 @@ pub(crate) fn download(
             .call_static_method(
                 super::jvm::class(&j.http),
                 "download",
-                "(Ljava/lang/String;[Ljava/lang/String;IILjava/lang/String;J)Lfun/askit/openrig/btmidi/platform/OpenRigHttp$Response;",
+                "(Ljava/lang/String;[Ljava/lang/String;IILjava/lang/String;J)Lcom/askit/btmidicontroller/platform/OpenRigHttp$Response;",
                 &[
                     JValue::Object(&url),
                     JValue::Object(&headers),

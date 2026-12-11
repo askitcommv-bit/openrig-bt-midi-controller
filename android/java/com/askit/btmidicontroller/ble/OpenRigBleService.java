@@ -1,4 +1,4 @@
-package fun.askit.openrig.btmidi.ble;
+package com.askit.btmidicontroller.ble;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -20,14 +20,14 @@ import android.os.IBinder;
  * <pre>
  * &lt;uses-permission android:name="android.permission.FOREGROUND_SERVICE" /&gt;
  * &lt;uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" /&gt;
- * &lt;service android:name="fun.askit.openrig.midi.OpenRigBleService"
+ * &lt;service android:name="com.askit.btmidicontroller.ble.OpenRigBleService"
  *     android:exported="false" android:foregroundServiceType="connectedDevice" /&gt;
  * </pre>
  * Without the declaration {@link #start} does nothing and the link lasts while the app is shown.
  */
 public final class OpenRigBleService extends Service {
     private static final String CHANNEL = "openrig-ble-midi";
-    private static final String ACTION_STOP = "fun.askit.openrig.btmidi.ble.STOP_BLE";
+    private static final String ACTION_STOP = "com.askit.btmidicontroller.ble.STOP_BLE";
     private static final int ID = 0x0B1E;
 
     static void start(Context ctx) {

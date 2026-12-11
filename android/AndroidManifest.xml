@@ -2,7 +2,7 @@
 <!-- OpenRig BT Midi (by askit.fun). versionCode / versionName, minSdk and targetSdk are set by
      packaging/build-apk.ps1 (aapt2 link), from Cargo.toml and android/app.psd1. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="fun.askit.openrig.btmidi">
+    package="com.askit.btmidicontroller">
 
     <!-- egui draws with OpenGL ES 3 (glow). -->
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
@@ -41,7 +41,7 @@
         <!-- NativeActivity (eframe) plus file dialogs, Back, insets, text prompts, orientation,
              haptics, sharing, opened files and installer callbacks. -->
         <activity
-            android:name="fun.askit.openrig.btmidi.platform.OpenRigActivity"
+            android:name="com.askit.btmidicontroller.platform.OpenRigActivity"
             android:label="OpenRig BT Midi"
             android:exported="true"
             android:launchMode="singleTask"
@@ -74,8 +74,8 @@
 
         <!-- The app's folder (layouts, crash log) in the Files app and file pickers. -->
         <provider
-            android:name="fun.askit.openrig.btmidi.platform.OpenRigDocuments"
-            android:authorities="fun.askit.openrig.btmidi.openrig.documents"
+            android:name="com.askit.btmidicontroller.platform.OpenRigDocuments"
+            android:authorities="com.askit.btmidicontroller.openrig.documents"
             android:exported="true"
             android:grantUriPermissions="true"
             android:permission="android.permission.MANAGE_DOCUMENTS">
@@ -86,7 +86,7 @@
 
         <!-- Keeps the Bluetooth link while the app is in the background. -->
         <service
-            android:name="fun.askit.openrig.btmidi.ble.OpenRigBleService"
+            android:name="com.askit.btmidicontroller.ble.OpenRigBleService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
     </application>

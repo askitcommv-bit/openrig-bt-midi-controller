@@ -7,7 +7,7 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 # The APK's native library (libopenrig_bt_midi.so), loaded by
-# fun.askit.openrig.btmidi.platform.OpenRigActivity (a NativeActivity).
+# com.askit.btmidicontroller.platform.OpenRigActivity (a NativeActivity).
 # Built by packaging/build-apk.ps1 (see android/app.psd1).
 # The `bt-midi-preview` binary runs the same UI in a desktop window (no Bluetooth) for layout work.
 [lib]

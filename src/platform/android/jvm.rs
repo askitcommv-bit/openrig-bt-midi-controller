@@ -1,19 +1,19 @@
-//! JVM bridge for OpenRig BT Midi's Android Java helpers (`fun.askit.openrig.btmidi.platform.*`).
+//! JVM bridge for OpenRig BT Midi's Android Java helpers (`com.askit.btmidicontroller.platform.*`).
 
 use jni::objects::{GlobalRef, JClass, JObject, JValue};
 use jni::{JNIEnv, JavaVM, NativeMethod};
 use std::sync::{OnceLock, RwLock};
 
-pub const ACTIVITY_CLASS: &str = "fun.askit.openrig.btmidi.platform.OpenRigActivity";
-pub const DOCUMENTS_CLASS: &str = "fun.askit.openrig.btmidi.platform.OpenRigDocuments";
-pub(crate) const PLATFORM_CLASS: &str = "fun.askit.openrig.btmidi.platform.OpenRigPlatform";
-pub(crate) const FILES_CLASS: &str = "fun.askit.openrig.btmidi.platform.OpenRigFiles";
-pub(crate) const HTTP_CLASS: &str = "fun.askit.openrig.btmidi.platform.OpenRigHttp";
-pub(crate) const INSTALLER_CLASS: &str = "fun.askit.openrig.btmidi.platform.OpenRigInstaller";
-pub(crate) const WINDOW_CLASS: &str = "fun.askit.openrig.btmidi.platform.OpenRigWindow";
-pub(crate) const PROMPT_CLASS: &str = "fun.askit.openrig.btmidi.platform.OpenRigPrompt";
-pub(crate) const SHARE_CLASS: &str = "fun.askit.openrig.btmidi.platform.OpenRigShare";
-pub(crate) const MOTION_CLASS: &str = "fun.askit.openrig.btmidi.platform.OpenRigMotion";
+pub const ACTIVITY_CLASS: &str = "com.askit.btmidicontroller.platform.OpenRigActivity";
+pub const DOCUMENTS_CLASS: &str = "com.askit.btmidicontroller.platform.OpenRigDocuments";
+pub(crate) const PLATFORM_CLASS: &str = "com.askit.btmidicontroller.platform.OpenRigPlatform";
+pub(crate) const FILES_CLASS: &str = "com.askit.btmidicontroller.platform.OpenRigFiles";
+pub(crate) const HTTP_CLASS: &str = "com.askit.btmidicontroller.platform.OpenRigHttp";
+pub(crate) const INSTALLER_CLASS: &str = "com.askit.btmidicontroller.platform.OpenRigInstaller";
+pub(crate) const WINDOW_CLASS: &str = "com.askit.btmidicontroller.platform.OpenRigWindow";
+pub(crate) const PROMPT_CLASS: &str = "com.askit.btmidicontroller.platform.OpenRigPrompt";
+pub(crate) const SHARE_CLASS: &str = "com.askit.btmidicontroller.platform.OpenRigShare";
+pub(crate) const MOTION_CLASS: &str = "com.askit.btmidicontroller.platform.OpenRigMotion";
 
 pub(crate) struct Jvm {
     pub vm: JavaVM,

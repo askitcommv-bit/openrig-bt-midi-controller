@@ -3,7 +3,7 @@
     Name           = "OpenRig BT Midi"
     # dist/<DistName>-v<version>-android.<N>.apk (the in-app updater looks for this on GitHub).
     DistName       = "OpenRig-BT-Midi"
-    Package        = "fun.askit.openrig.btmidi"
+    Package        = "com.askit.btmidicontroller"
     Crate          = "openrig-bt-midi"
     LibName        = "openrig_bt_midi"
     # Android 8.0: BLE advertising with scan replies and GATT server notifications behave.
@@ -13,5 +13,5 @@
     Java           = @("android/java")
     Res            = "android/res"
     Manifest       = "android/AndroidManifest.xml"
-    LaunchActivity = "fun.askit.openrig.btmidi.platform.OpenRigActivity"
+    LaunchActivity = "com.askit.btmidicontroller.platform.OpenRigActivity"
 }

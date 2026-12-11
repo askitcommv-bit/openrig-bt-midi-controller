@@ -127,7 +127,7 @@ pub(crate) fn inspect(path: &Path) -> Result<ApkInfo, String> {
             .call_static_method(
                 super::jvm::class(installer_class(j)?),
                 "inspect",
-                "(Landroid/content/Context;Ljava/lang/String;)Lfun/askit/openrig/btmidi/platform/OpenRigInstaller$ApkInfo;",
+                "(Landroid/content/Context;Ljava/lang/String;)Lcom/askit/btmidicontroller/platform/OpenRigInstaller$ApkInfo;",
                 &[JValue::Object(ctx.as_obj()), JValue::Object(&p)],
             )?
             .l()?;

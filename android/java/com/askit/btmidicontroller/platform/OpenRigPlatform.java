@@ -1,4 +1,4 @@
-package fun.askit.openrig.btmidi.platform;
+package com.askit.btmidicontroller.platform;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;

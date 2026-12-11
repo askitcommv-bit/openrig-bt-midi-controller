@@ -1,4 +1,4 @@
-package fun.askit.openrig.btmidi.ble;
+package com.askit.btmidicontroller.ble;
 
 import android.Manifest;
 import android.app.Activity;

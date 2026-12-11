@@ -1,4 +1,4 @@
-package fun.askit.openrig.btmidi.platform;
+package com.askit.btmidicontroller.platform;
 
 import android.content.Context;
 import android.hardware.Sensor;

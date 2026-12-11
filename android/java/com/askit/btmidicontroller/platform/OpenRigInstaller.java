@@ -1,4 +1,4 @@
-package fun.askit.openrig.btmidi.platform;
+package com.askit.btmidicontroller.platform;
 
 import android.Manifest;
 import android.app.Activity;
@@ -46,7 +46,7 @@ import java.util.List;
 public final class OpenRigInstaller {
     private static final String TAG = "OpenRig";
     /** The action of the installer's status intent to the activity. */
-    static final String ACTION_STATUS = "fun.askit.openrig.btmidi.action.INSTALL_STATUS";
+    static final String ACTION_STATUS = "com.askit.btmidicontroller.action.INSTALL_STATUS";
     /** {@link ApkInfo#signer}. */
     static final int SIGNER_UNKNOWN = 0, SIGNER_SAME = 1, SIGNER_DIFFERENT = 2;
     private static final int CHUNK = 64 * 1024;
