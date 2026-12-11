@@ -1,4 +1,4 @@
-# Android build for OpenRig BT Midi (standalone repository).
+# Android build for OpenRig BT MIDI Controller (standalone repository).
 #
 # Runs unit tests, builds the APK with packaging/build-apk.ps1 and uploads it with its .sha256
 # as a workflow artifact. On a pushed `v*` tag it builds with `-Release` and attaches both files
@@ -95,5 +95,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF#refs/tags/}"
-          gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --title "OpenRig BT Midi ${tag#v}" --notes "See the README for what's new."
-          gh release upload "$tag" dist/OpenRig-BT-Midi-${tag}-android.*.apk dist/OpenRig-BT-Midi-${tag}-android.*.apk.sha256 --clobber
+          gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --title "OpenRig BT MIDI Controller ${tag}" --notes "See the README for what's new."
+          gh release upload "$tag" "dist/OpenRig-BT-MIDI-Controller-${tag}.apk" "dist/OpenRig-BT-MIDI-Controller-${tag}.apk.sha256" --clobber
