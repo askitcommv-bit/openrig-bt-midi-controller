@@ -59,7 +59,7 @@ fn page(app: &mut App, ctx: &egui::Context, title: &str, actions: impl FnOnce(&m
 /// `Updates | by askit.fun`, bottom right; "Updates" turns into "Update vX" when one is out.
 fn status_bar(app: &mut App, ui: &mut Ui) {
     ui.horizontal_centered(|ui| {
-        let label = format!("OpenRig BT Midi v{}", crate::version());
+        let label = format!("OpenRig BT MIDI Controller v{}", crate::version());
         ui.label(RichText::new(label).size(13.0).color(theme::MUTED));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
@@ -98,6 +98,9 @@ pub fn layouts(app: &mut App, ctx: &egui::Context, now: Instant) {
             if kit::button(ui, "+ New", kit::Tone::Primary, false).clicked() {
                 app.screen = Screen::Templates;
             }
+            if kit::button(ui, "Backup", kit::Tone::Normal, false).clicked() {
+                app.backup_all();
+            }
             if kit::button(ui, "Import", kit::Tone::Normal, false).clicked() {
                 app.import();
             }
@@ -122,7 +125,14 @@ pub fn layouts(app: &mut App, ctx: &egui::Context, now: Instant) {
                 i += cols;
             }
             ui.add_space(6.0);
-            ui.label(RichText::new(format!("Layouts are files ({}): export one to keep it or send it, import one to add it. Opening such a file on the phone adds it too.", crate::model::FILE_EXT)).color(theme::MUTED));
+            ui.label(
+                RichText::new(format!(
+                    "Use Backup to save all your layouts into one {} file, or export a single layout ({}) from its ⋯ menu. Import accepts both.",
+                    crate::model::BACKUP_EXT,
+                    crate::model::FILE_EXT
+                ))
+                .color(theme::MUTED),
+            );
         },
     );
 }
@@ -269,6 +279,29 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
                 app.save_settings();
             }
         });
+        kit::heading(ui, "Layouts & backup");
+        kit::card(ui, |ui| {
+            let count = app.layouts.len();
+            ui.label(
+                RichText::new(format!(
+                    "{count} layout{} stored on this device. Back up all layouts to a file before uninstalling or switching devices.",
+                    if count == 1 { "" } else { "s" }
+                ))
+                .color(theme::MUTED),
+            );
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                if kit::button(ui, "Back up all layouts", kit::Tone::Primary, false).clicked() {
+                    app.backup_all();
+                }
+                if kit::button(ui, "Restore / import", kit::Tone::Normal, false).clicked() {
+                    app.import();
+                }
+                if kit::button(ui, "Share backup…", kit::Tone::Normal, false).clicked() {
+                    app.share_backup();
+                }
+            });
+        });
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             if kit::button(ui, "Updates…", kit::Tone::Normal, false).clicked() {
@@ -323,7 +356,15 @@ fn bluetooth(app: &mut App, ui: &mut Ui) {
         egui::Frame::new().fill(theme::BG).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let name = if h.name.is_empty() { h.address.clone() } else { h.name.clone() };
-            ui.label(RichText::new(name).strong());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(name).strong());
+                if let Some(dbm) = h.rssi {
+                    let (_, q, col) = kit::signal_quality(dbm);
+                    let (sr, _) = ui.allocate_exact_size(vec2(18.0, 14.0), Sense::hover());
+                    kit::signal_bars(ui.painter(), sr, dbm);
+                    ui.label(RichText::new(format!("{q} ({dbm} dBm)")).color(col).size(13.5));
+                }
+            });
             let secs = h.connected_for.as_secs();
             let state = if h.subscribed { "receiving" } else { "connected, not listening yet" };
             ui.label(RichText::new(format!("{state} · packet {} bytes · {}:{:02}", h.mtu.saturating_sub(3), secs / 60, secs % 60)).color(theme::MUTED).size(14.0));

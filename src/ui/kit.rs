@@ -280,6 +280,31 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
+/// Classifies BLE RSSI (dBm) into `(active_bars 1..=4, label, theme color)`.
+pub fn signal_quality(rssi: i16) -> (u8, &'static str, Color32) {
+    match rssi {
+        r if r >= -60 => (4, "Strong", theme::OK),
+        r if r >= -72 => (3, "Good", theme::OK),
+        r if r >= -84 => (2, "Fair", theme::WARN),
+        _ => (1, "Weak", theme::ERR),
+    }
+}
+
+/// Draws a 4-bar wireless signal-quality indicator inside `rect`.
+pub fn signal_bars(painter: &egui::Painter, rect: Rect, rssi: i16) {
+    let (active, _, color) = signal_quality(rssi);
+    let gap = 2.0;
+    let bar_w = ((rect.width() - gap * 3.0) / 4.0).max(2.0);
+    for i in 0..4u8 {
+        let frac = 0.30 + 0.70 * (f32::from(i) / 3.0);
+        let h = (rect.height() * frac).max(3.0);
+        let x = rect.left() + f32::from(i) * (bar_w + gap);
+        let r = Rect::from_min_max(pos2(x, rect.bottom() - h), pos2(x + bar_w, rect.bottom()));
+        let fill = if i < active { color } else { theme::LINE };
+        painter.rect_filled(r, CornerRadius::same(1), fill);
+    }
+}
+
 /// Text that fits `max_w` at most `size` points (shrinking down to `min`), as a galley.
 pub fn fit_text(painter: &egui::Painter, text: &str, size: f32, min: f32, max_w: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
     let mut s = size;
@@ -289,5 +314,19 @@ pub fn fit_text(painter: &egui::Painter, text: &str, size: f32, min: f32, max_w:
             return g;
         }
         s = (s * 0.88).max(min);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signal_quality_thresholds() {
+        assert_eq!(signal_quality(-50), (4, "Strong", theme::OK));
+        assert_eq!(signal_quality(-60), (4, "Strong", theme::OK));
+        assert_eq!(signal_quality(-72), (3, "Good", theme::OK));
+        assert_eq!(signal_quality(-80), (2, "Fair", theme::WARN));
+        assert_eq!(signal_quality(-92), (1, "Weak", theme::ERR));
     }
 }

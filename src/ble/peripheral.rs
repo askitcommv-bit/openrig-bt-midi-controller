@@ -141,6 +141,8 @@ pub struct Host {
     /// ATT MTU (23 until the host negotiates more).
     pub mtu: u16,
     pub connected_ms: u64,
+    /// Live BLE signal strength in dBm (negative), once measured.
+    pub rssi: Option<i16>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -316,6 +318,7 @@ fn refresh_status() {
                 subscribed: f[3] == "1",
                 mtu: f[4].parse().unwrap_or(23),
                 connected_ms: f[5].parse().unwrap_or(0),
+                rssi: f.get(6).and_then(|v| v.parse::<i16>().ok()).filter(|&r| r < 0),
             }),
             _ => {}
         }

@@ -72,8 +72,11 @@ public final class OpenRigBlePeripheral {
         String name;
         boolean subscribed;
         int mtu = 23;
-        /** The client link used only to ask for a short connection interval. */
+        /** Last live BLE RSSI in dBm (0 = not yet read; valid BLE RSSI is negative). */
+        int rssi;
+        /** The client link used for high-priority interval, GAP name lookup, and live RSSI. */
         BluetoothGatt priority;
+        boolean priorityConnected;
         final long since = SystemClock.elapsedRealtime();
 
         Host(BluetoothDevice device, String name) {
@@ -101,6 +104,8 @@ public final class OpenRigBlePeripheral {
     private static int unconfirmed;
     private static long lastSendMs;
     private static Handler handler;
+    private static boolean rssiLoopRunning;
+    private static final long RSSI_POLL_MS = 2000;
 
     private OpenRigBlePeripheral() {
     }
@@ -230,7 +235,7 @@ public final class OpenRigBlePeripheral {
         out.add("state\t" + (wanted ? 1 : 0) + "\t" + (advertising ? 1 : 0) + "\t" + error.replace('\t', ' ') + "\t" + (nameHidden ? 1 : 0));
         long now = SystemClock.elapsedRealtime();
         for (Host h : hosts.values()) {
-            out.add("host\t" + h.device.getAddress() + "\t" + h.name.replace('\t', ' ') + "\t" + (h.subscribed ? 1 : 0) + "\t" + h.mtu + "\t" + (now - h.since));
+            out.add("host\t" + h.device.getAddress() + "\t" + h.name.replace('\t', ' ') + "\t" + (h.subscribed ? 1 : 0) + "\t" + h.mtu + "\t" + (now - h.since) + "\t" + h.rssi);
         }
         return out.toArray(new String[0]);
     }
@@ -485,6 +490,39 @@ public final class OpenRigBlePeripheral {
      * (7.5-15 ms) connection interval and read the host's GAP Device Name (0x2A00) when Android's
      * BluetoothDevice.getName() is null (the usual case for unpaired BLE hosts).
      */
+    private static void ensureRssiLoop() {
+        synchronized (OpenRigBlePeripheral.class) {
+            if (rssiLoopRunning || hosts.isEmpty()) return;
+            rssiLoopRunning = true;
+        }
+        handler().postDelayed(rssiPollTask, RSSI_POLL_MS);
+    }
+
+    private static final Runnable rssiPollTask = new Runnable() {
+        @Override
+        public void run() {
+            List<BluetoothGatt> active = new ArrayList<>();
+            synchronized (OpenRigBlePeripheral.class) {
+                if (!wanted || hosts.isEmpty()) {
+                    rssiLoopRunning = false;
+                    return;
+                }
+                for (Host h : hosts.values()) {
+                    if (h.priority != null && h.priorityConnected) {
+                        active.add(h.priority);
+                    }
+                }
+            }
+            for (BluetoothGatt g : active) {
+                try {
+                    g.readRemoteRssi();
+                } catch (SecurityException | IllegalStateException ignored) {
+                }
+            }
+            handler().postDelayed(this, RSSI_POLL_MS);
+        }
+    };
+
     private static void attachClientHelper(Host h) {
         if (h.priority != null || app == null) return;
         final String key = h.device.getAddress();
@@ -492,11 +530,17 @@ public final class OpenRigBlePeripheral {
             h.priority = h.device.connectGatt(app, false, new BluetoothGattCallback() {
                 @Override
                 public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
-                    if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    boolean connected = newState == BluetoothProfile.STATE_CONNECTED;
+                    synchronized (OpenRigBlePeripheral.class) {
+                        Host cur = hosts.get(key);
+                        if (cur != null) cur.priorityConnected = connected;
+                    }
+                    if (connected) {
                         try {
                             if (lowLatency) {
                                 gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH);
                             }
+                            gatt.readRemoteRssi();
                             boolean needName;
                             synchronized (OpenRigBlePeripheral.class) {
                                 Host cur = hosts.get(key);
@@ -507,7 +551,22 @@ public final class OpenRigBlePeripheral {
                             }
                         } catch (SecurityException ignored) {
                         }
+                        ensureRssiLoop();
                     }
+                }
+
+                @Override
+                public void onReadRemoteRssi(BluetoothGatt gatt, int rssi, int status) {
+                    if (status != BluetoothGatt.GATT_SUCCESS || rssi >= 0) return;
+                    boolean notify = false;
+                    synchronized (OpenRigBlePeripheral.class) {
+                        Host cur = hosts.get(key);
+                        if (cur != null && (cur.rssi == 0 || Math.abs(cur.rssi - rssi) >= 2)) {
+                            cur.rssi = rssi;
+                            notify = true;
+                        }
+                    }
+                    if (notify) changed();
                 }
 
                 @Override

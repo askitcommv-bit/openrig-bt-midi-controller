@@ -1,6 +1,7 @@
-//! OpenRig BT Midi (by askit.fun): a standalone phone or tablet Bluetooth LE MIDI controller
-//! you design, built in the OpenRig visual design language for OpenRig and any standard BLE MIDI
-//! host (macOS, iOS, Windows, Linux, DAWs, synths, and hardware adapters).
+//! OpenRig BT MIDI Controller (by askit.fun): a standalone universal Bluetooth LE MIDI
+//! controller for phones and tablets, built in the OpenRig visual design language for OpenRig
+//! and any standard BLE-MIDI 1.0 host (macOS, iOS, Windows, Linux, DAWs, synths, and hardware
+//! adapters).
 //!
 //! - [`model`]: layouts (pages of controls) and their `.btmidi.json` file format.
 //! - [`midi`]: what a control sends, and how host messages light it.
@@ -26,7 +27,7 @@ pub mod ui;
 pub mod updater;
 
 /// The GitHub repository releases (and updates) come from.
-pub const UPDATE_REPO: &str = "askitcommv-bit/openrig-bt-midi";
+pub const UPDATE_REPO: &str = "askitcommv-bit/openrig-bt-midi-controller";
 
 /// The version name (`0.1.0-android.1`, set by the APK builder; crate version otherwise).
 pub fn version() -> &'static str {
@@ -66,7 +67,7 @@ fn android_main(app: platform::android::AndroidApp) {
         ..Default::default()
     };
     if let Err(e) = eframe::run_native(
-        "OpenRig BT Midi",
+        "OpenRig BT MIDI Controller",
         options,
         Box::new(move |cc| Ok(Box::new(ui::App::new(cc, data_dir)))),
     ) {

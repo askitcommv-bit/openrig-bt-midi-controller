@@ -10,7 +10,7 @@ mod screens;
 
 use crate::engine::{Engine, Out};
 use crate::link::Link;
-use crate::model::{Layout, LayoutFile, Orientation};
+use crate::model::{BackupFile, ImportedFile, Layout, LayoutFile, Orientation};
 use crate::platform::files::{self, FileKind, FileOutcome, FileRequest};
 use crate::platform::{self, motion, prompt, window};
 use crate::store::{Settings, Store};
@@ -120,7 +120,9 @@ pub fn window_icon() -> egui::IconData {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.updater.poll();
+        if let Some(notice) = self.updater.poll() {
+            self.toast(notice);
+        }
         #[cfg(target_os = "android")]
         if crate::platform::android::back::take() {
             if self.updater.open {
@@ -305,11 +307,53 @@ impl App {
     }
 
     fn import_bytes(&mut self, name: &str, bytes: &[u8]) {
-        match std::str::from_utf8(bytes).map_err(|_| "Not a text file".to_string()).and_then(LayoutFile::parse) {
-            Ok(l) => {
+        match std::str::from_utf8(bytes)
+            .map_err(|_| "Not a text file".to_string())
+            .and_then(LayoutFile::parse_any)
+        {
+            Ok(ImportedFile::Single(l)) => {
                 let shown = l.name.clone();
                 self.add_layout(l, false);
                 self.toast(format!("Imported \"{shown}\""));
+            }
+            Ok(ImportedFile::Backup { layouts, active_id }) => {
+                let mut added = 0usize;
+                let mut skipped = 0usize;
+                let mut activate_idx: Option<usize> = None;
+                for mut l in layouts {
+                    let orig_id = l.id.clone();
+                    let identical = self.layouts.iter().position(|e| {
+                        e.name == l.name
+                            && e.orientation == l.orientation
+                            && e.grid == l.grid
+                            && e.pages == l.pages
+                    });
+                    if let Some(idx) = identical {
+                        skipped += 1;
+                        if active_id.as_deref() == Some(orig_id.as_str()) {
+                            activate_idx = Some(idx);
+                        }
+                        continue;
+                    }
+                    l.id = crate::model::new_layout_id();
+                    l.name = self.unique_name(&l.name);
+                    self.store.save_layout(&l);
+                    self.layouts.push(l);
+                    let idx = self.layouts.len() - 1;
+                    if active_id.as_deref() == Some(orig_id.as_str()) {
+                        activate_idx = Some(idx);
+                    }
+                    added += 1;
+                }
+                if let Some(idx) = activate_idx {
+                    self.activate(idx);
+                }
+                self.save_settings();
+                match (added, skipped) {
+                    (0, s) => self.toast(format!("All {s} layouts from backup are already here")),
+                    (a, 0) => self.toast(format!("Restored {a} layout{}", if a == 1 { "" } else { "s" })),
+                    (a, s) => self.toast(format!("Restored {a} new layout{} ({s} already present)", if a == 1 { "" } else { "s" })),
+                }
             }
             Err(e) => self.toast(format!("Couldn't import {name}: {e}")),
         }
@@ -406,8 +450,8 @@ impl App {
         files::request(FileRequest {
             tag: "import".into(),
             kind: FileKind::Open { multiple: true },
-            title: "Import layouts".into(),
-            filters: vec![("OpenRig BT Midi layout".into(), vec!["json".into()])],
+            title: "Import layout or backup".into(),
+            filters: vec![("OpenRig BT MIDI layout or backup".into(), vec!["json".into()])],
             start_dir: None,
         });
     }
@@ -420,9 +464,31 @@ impl App {
             tag: "export".into(),
             kind: FileKind::Save { default_name: name },
             title: "Export layout".into(),
-            filters: vec![("OpenRig BT Midi layout".into(), vec!["json".into()])],
+            filters: vec![("OpenRig BT MIDI layout".into(), vec!["json".into()])],
             start_dir: None,
         });
+    }
+
+    fn backup_all(&mut self) {
+        let active_id = self.layout().id.clone();
+        let backup = BackupFile::new(&self.layouts, &active_id);
+        let name = format!("OpenRig-BT-MIDI-Backup{}", crate::model::BACKUP_EXT);
+        self.export_json = Some(backup.to_json());
+        files::request(FileRequest {
+            tag: "export".into(),
+            kind: FileKind::Save { default_name: name },
+            title: "Back up all layouts".into(),
+            filters: vec![("OpenRig BT MIDI backup".into(), vec!["json".into()])],
+            start_dir: None,
+        });
+    }
+
+    fn share_backup(&mut self) {
+        let active_id = self.layout().id.clone();
+        let json = BackupFile::new(&self.layouts, &active_id).to_json();
+        if !platform::share_text("OpenRig BT MIDI Backup", &json) {
+            self.toast("Sharing works on the phone");
+        }
     }
 
     fn apply_system(&mut self) {

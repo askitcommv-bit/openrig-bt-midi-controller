@@ -13,6 +13,11 @@ pub const FILE_VERSION: u32 = 1;
 /// The file extension of an exported layout.
 pub const FILE_EXT: &str = ".btmidi.json";
 
+pub const BACKUP_FORMAT: &str = "openrig-bt-midi-backup";
+pub const BACKUP_VERSION: u32 = 1;
+/// The file extension of a full multi-layout backup.
+pub const BACKUP_EXT: &str = ".btmidi-backup.json";
+
 /// Smallest control, as a fraction of the play area.
 pub const MIN_SIZE: f32 = 0.025;
 
@@ -401,6 +406,50 @@ fn default_grid() -> u8 {
     24
 }
 
+/// What importing a file can yield: one layout or a full multi-layout backup.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ImportedFile {
+    Single(Layout),
+    Backup {
+        layouts: Vec<Layout>,
+        active_id: Option<String>,
+    },
+}
+
+/// A full backup of all user layouts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupFile {
+    pub format: String,
+    pub version: u32,
+    #[serde(default)]
+    pub app: String,
+    #[serde(default)]
+    pub exported_at: u64,
+    #[serde(default)]
+    pub active_id: String,
+    pub layouts: Vec<Layout>,
+}
+
+impl BackupFile {
+    pub fn new(layouts: &[Layout], active_id: &str) -> Self {
+        let exported_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        Self {
+            format: BACKUP_FORMAT.into(),
+            version: BACKUP_VERSION,
+            app: format!("OpenRig BT MIDI Controller {}", crate::version()),
+            exported_at,
+            active_id: active_id.to_string(),
+            layouts: layouts.to_vec(),
+        }
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_default()
+    }
+}
+
 /// An exported layout file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LayoutFile {
@@ -413,7 +462,7 @@ pub struct LayoutFile {
 
 impl LayoutFile {
     pub fn new(layout: &Layout) -> Self {
-        Self { format: FILE_FORMAT.into(), version: FILE_VERSION, app: format!("OpenRig BT Midi {}", crate::version()), layout: layout.clone() }
+        Self { format: FILE_FORMAT.into(), version: FILE_VERSION, app: format!("OpenRig BT MIDI Controller {}", crate::version()), layout: layout.clone() }
     }
 
     pub fn to_json(&self) -> String {
@@ -423,17 +472,44 @@ impl LayoutFile {
     /// Reads an exported file (or a bare layout), sanitized. The id is left for the caller to
     /// replace (an import is a new layout).
     pub fn parse(text: &str) -> Result<Layout, String> {
-        let v: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("Not a layout file: {e}"))?;
-        let layout_value = if v.get("format").and_then(|f| f.as_str()) == Some(FILE_FORMAT) {
+        match Self::parse_any(text)? {
+            ImportedFile::Single(layout) => Ok(layout),
+            ImportedFile::Backup { mut layouts, .. } => {
+                if layouts.is_empty() {
+                    Err("The backup file has no layouts in it".into())
+                } else {
+                    Ok(layouts.remove(0))
+                }
+            }
+        }
+    }
+
+    /// Reads either a single exported layout (`.btmidi.json`), a full backup
+    /// (`.btmidi-backup.json`), or a bare layout JSON object, sanitizing every layout.
+    pub fn parse_any(text: &str) -> Result<ImportedFile, String> {
+        let v: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("Not a layout or backup file: {e}"))?;
+        let fmt = v.get("format").and_then(|f| f.as_str());
+        if fmt == Some(BACKUP_FORMAT) {
+            let mut backup: BackupFile = serde_json::from_value(v).map_err(|e| format!("The backup is damaged: {e}"))?;
+            if backup.layouts.is_empty() {
+                return Err("The backup file has no layouts in it".into());
+            }
+            for l in &mut backup.layouts {
+                l.sanitize();
+            }
+            let active_id = (!backup.active_id.trim().is_empty()).then_some(backup.active_id);
+            return Ok(ImportedFile::Backup { layouts: backup.layouts, active_id });
+        }
+        let layout_value = if fmt == Some(FILE_FORMAT) {
             v.get("layout").cloned().ok_or("The file has no layout in it")?
         } else if v.get("pages").is_some() {
             v
         } else {
-            return Err("Not an OpenRig BT Midi layout".into());
+            return Err("Not an OpenRig BT MIDI Controller layout or backup".into());
         };
         let mut layout: Layout = serde_json::from_value(layout_value).map_err(|e| format!("The layout is damaged: {e}"))?;
         layout.sanitize();
-        Ok(layout)
+        Ok(ImportedFile::Single(layout))
     }
 }
 
@@ -620,6 +696,32 @@ mod tests {
     fn unknown_files_are_refused() {
         assert!(LayoutFile::parse("{\"hello\":1}").is_err());
         assert!(LayoutFile::parse("not json").is_err());
+    }
+
+    #[test]
+    fn backup_and_restore_round_trip() {
+        let a = Layout {
+            id: "l1".into(),
+            name: "Live Set".into(),
+            orientation: Orientation::Landscape,
+            grid: 24,
+            pages: vec![Page { name: "Main".into(), controls: vec![pad(1, 0.0)] }],
+        };
+        let b = Layout {
+            id: "l2".into(),
+            name: "Studio".into(),
+            orientation: Orientation::Portrait,
+            grid: 16,
+            pages: vec![Page { name: "Mix".into(), controls: vec![pad(1, 0.2)] }],
+        };
+        let json = BackupFile::new(&[a.clone(), b.clone()], "l2").to_json();
+        match LayoutFile::parse_any(&json).unwrap() {
+            ImportedFile::Backup { layouts, active_id } => {
+                assert_eq!(layouts, vec![a, b]);
+                assert_eq!(active_id.as_deref(), Some("l2"));
+            }
+            other => panic!("expected Backup, got {other:?}"),
+        }
     }
 
     #[test]

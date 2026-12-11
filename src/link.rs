@@ -31,8 +31,8 @@ pub enum State {
     Starting,
     /// Visible to hosts, none connected.
     Waiting,
-    /// Hosts connected (names); `listening` of them subscribed.
-    Connected { hosts: Vec<String>, listening: usize },
+    /// Hosts connected (names); `listening` of them subscribed; `rssi` is the worst active RSSI (dBm).
+    Connected { hosts: Vec<String>, listening: usize, rssi: Option<i16> },
     Failed(String),
 }
 
@@ -58,6 +58,7 @@ pub struct HostInfo {
     pub subscribed: bool,
     pub mtu: u16,
     pub connected_for: Duration,
+    pub rssi: Option<i16>,
 }
 
 type Waker = Arc<dyn Fn() + Send + Sync>;
@@ -266,7 +267,14 @@ impl Link {
             ble::status()
                 .hosts
                 .into_iter()
-                .map(|h| HostInfo { name: h.name, address: h.address, subscribed: h.subscribed, mtu: h.mtu, connected_for: Duration::from_millis(h.connected_ms) })
+                .map(|h| HostInfo {
+                    name: h.name,
+                    address: h.address,
+                    subscribed: h.subscribed,
+                    mtu: h.mtu,
+                    connected_for: Duration::from_millis(h.connected_ms),
+                    rssi: h.rssi,
+                })
                 .collect()
         }
         #[cfg(not(target_os = "android"))]
@@ -335,12 +343,18 @@ fn from_status(st: &ble::Status) -> State {
         }
     } else {
         let listening = st.listening().count();
-        let hosts = if listening > 0 {
-            st.listening().map(|h| h.name.clone()).collect()
+        let (hosts, rssi) = if listening > 0 {
+            (
+                st.listening().map(|h| h.name.clone()).collect(),
+                st.listening().filter_map(|h| h.rssi).min(),
+            )
         } else {
-            st.hosts.iter().map(|h| h.name.clone()).collect()
+            (
+                st.hosts.iter().map(|h| h.name.clone()).collect(),
+                st.hosts.iter().filter_map(|h| h.rssi).min(),
+            )
         };
-        State::Connected { hosts, listening }
+        State::Connected { hosts, listening, rssi }
     }
 }
 

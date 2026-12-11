@@ -30,7 +30,7 @@
     <!-- enableOnBackInvokedCallback: Android 13+ hands Back to OnBackInvokedCallback
          (a dialog, then the app's screens; on the controller the app goes to the background). -->
     <application
-        android:label="OpenRig BT Midi"
+        android:label="OpenRig BT MIDI"
         android:icon="@mipmap/ic_launcher"
         android:hasCode="true"
         android:extractNativeLibs="false"
@@ -42,7 +42,7 @@
              haptics, sharing, opened files and installer callbacks. -->
         <activity
             android:name="com.askit.btmidicontroller.platform.OpenRigActivity"
-            android:label="OpenRig BT Midi"
+            android:label="OpenRig BT MIDI"
             android:exported="true"
             android:launchMode="singleTask"
             android:resizeableActivity="true"
@@ -53,7 +53,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Opening a layout file (.btmidi.json) from Files, a chat or a mail adds it. -->
+            <!-- Opening a layout (.btmidi.json) or backup (.btmidi-backup.json) file adds it. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -68,7 +68,7 @@
                 <data android:scheme="content" />
                 <data android:mimeType="application/octet-stream" />
                 <data android:host="*" />
-                <data android:pathPattern=".*\.btmidi\.json" />
+                <data android:pathPattern=".*\.btmidi.*\.json" />
             </intent-filter>
         </activity>
 

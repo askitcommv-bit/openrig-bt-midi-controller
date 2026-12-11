@@ -179,7 +179,7 @@ fn link_text(app: &App) -> (Color32, String) {
         State::CantAdvertise => (theme::ERR, "Can't act as a Bluetooth device".into()),
         State::Starting => (theme::MUTED, "Starting Bluetooth…".into()),
         State::Waiting => (theme::CYAN, "Waiting for a host".into()),
-        State::Connected { hosts, listening } => {
+        State::Connected { hosts, listening, .. } => {
             let names = hosts.join(", ");
             if *listening > 0 {
                 (theme::OK, names)
@@ -200,11 +200,25 @@ fn bar_ui(app: &mut App, ui: &mut egui::Ui, bar: Rect, edit_btn: Rect, tabs: &[(
     let g = kit::fit_text(p, &text, 15.0, 11.0, max_w, theme::TEXT);
     let text_w = g.size().x;
     p.galley(pos2(left.x + 14.0, bar.center().y - g.size().y / 2.0), g, theme::TEXT);
+    let mut status_right = left.x + 14.0 + text_w;
+    if let State::Connected { listening, rssi: Some(dbm), .. } = app.link.state() {
+        if *listening > 0 {
+            let sig_rect = Rect::from_min_size(pos2(status_right + 10.0, bar.center().y - 7.0), vec2(18.0, 14.0));
+            kit::signal_bars(p, sig_rect, *dbm);
+            status_right = sig_rect.right();
+        }
+    }
     let status_rect = Rect::from_min_max(
         pos2(bar.left() + MARGIN, bar.top()),
-        pos2((left.x + 14.0 + text_w + 12.0).min(edit_btn.left() - 8.0), bar.bottom()),
+        pos2((status_right + 12.0).min(edit_btn.left() - 8.0), bar.bottom()),
     );
     let status_resp = ui.interact(status_rect, ui.id().with("status-tap"), Sense::click());
+    let status_resp = if let State::Connected { rssi: Some(dbm), .. } = app.link.state() {
+        let (_, label, _) = kit::signal_quality(*dbm);
+        status_resp.on_hover_text(format!("Bluetooth signal: {label} ({dbm} dBm)"))
+    } else {
+        status_resp
+    };
     if status_resp.clicked() {
         if app.link.state().connected() {
             app.screen = Screen::Settings;

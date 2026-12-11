@@ -1,8 +1,8 @@
-# What packaging/build-apk.ps1 builds for OpenRig BT Midi. Paths are relative to repo root.
+# What packaging/build-apk.ps1 builds for OpenRig BT MIDI Controller. Paths are relative to repo root.
 @{
-    Name           = "OpenRig BT Midi"
+    Name           = "OpenRig BT MIDI Controller"
     # dist/<DistName>-v<version>-android.<N>.apk (the in-app updater looks for this on GitHub).
-    DistName       = "OpenRig-BT-Midi"
+    DistName       = "OpenRig-BT-MIDI-Controller"
     Package        = "com.askit.btmidicontroller"
     Crate          = "openrig-bt-midi"
     LibName        = "openrig_bt_midi"

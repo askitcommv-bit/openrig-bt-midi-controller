@@ -19,10 +19,23 @@ pub fn show_about(ctx: &egui::Context, open: &mut bool) {
     let max_h = (screen.height() - 32.0).max(200.0);
     let mut keep_open = true;
 
-    egui::Window::new("About OpenRig BT Midi")
-        .open(&mut keep_open)
+    // Tapping outside the dialog dismisses it cleanly on touch screens.
+    egui::Area::new(egui::Id::new("about-scrim"))
+        .fixed_pos(screen.min)
+        .order(egui::Order::Middle)
+        .show(ctx, |ui| {
+            let (r, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+            ui.painter().rect_filled(r, CornerRadius::ZERO, Color32::from_black_alpha(120));
+            if resp.clicked() {
+                keep_open = false;
+            }
+        });
+
+    egui::Window::new("About OpenRig BT MIDI Controller")
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
+        .order(egui::Order::Foreground)
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
         .fixed_size(egui::vec2(max_w, 0.0))
         .max_height(max_h)
@@ -34,18 +47,27 @@ pub fn show_about(ctx: &egui::Context, open: &mut bool) {
                 .inner_margin(egui::Margin::same(16)),
         )
         .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("OpenRig BT MIDI Controller").size(19.0).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if kit::button(ui, "Close", kit::Tone::Normal, false).clicked() {
+                        keep_open = false;
+                    }
+                });
+            });
+            ui.add_space(6.0);
             ScrollArea::vertical()
-                .max_height((max_h - 68.0).max(120.0))
+                .max_height((max_h - 92.0).max(120.0))
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("OpenRig BT Midi").size(20.0).strong());
+                        ui.label(RichText::new("Universal BLE MIDI Controller").size(16.0).strong().color(theme::CYAN));
                         ui.label(RichText::new(crate::build_label()).color(theme::MUTED));
                     });
                     ui.add_space(4.0);
                     ui.label(
-                        "Standalone Bluetooth LE MIDI 1.0 controller for phones and tablets, designed in the OpenRig visual language for OpenRig and any standard BLE MIDI host (macOS, iOS, Windows, Linux, DAWs, synths, and hardware adapters).",
+                        "Standalone universal Bluetooth LE MIDI 1.0 controller for phones and tablets, designed in the OpenRig visual language for OpenRig and any standard BLE MIDI host (macOS, iOS, Windows, Linux, DAWs, synths, and hardware adapters).",
                     );
 
                     ui.add_space(10.0);
@@ -86,7 +108,7 @@ pub fn show_about(ctx: &egui::Context, open: &mut bool) {
                     ui.add_space(10.0);
                     ui.label(
                         RichText::new(
-                            "OpenRig BT Midi by askit.fun: free and open source (MIT / Apache-2.0). No account, no analytics: layouts stay on this device unless you export them; the app goes online only to check GitHub for updates and when you open a link.",
+                            "OpenRig BT MIDI Controller by askit.fun: free and open source (MIT / Apache-2.0). No account, no analytics: layouts stay on this device unless you back up or export them; the app goes online only to check GitHub for updates and when you open a link.",
                         )
                         .size(13.0)
                         .color(theme::MUTED),
@@ -118,10 +140,23 @@ pub fn show_updater(ctx: &egui::Context, updater: &mut Updater) {
     let max_h = (screen.height() - 32.0).max(200.0);
     let mut keep_open = true;
 
+    // Tapping outside the dialog dismisses it cleanly on touch screens.
+    egui::Area::new(egui::Id::new("updater-scrim"))
+        .fixed_pos(screen.min)
+        .order(egui::Order::Middle)
+        .show(ctx, |ui| {
+            let (r, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+            ui.painter().rect_filled(r, CornerRadius::ZERO, Color32::from_black_alpha(120));
+            if resp.clicked() {
+                keep_open = false;
+            }
+        });
+
     egui::Window::new("Updates")
-        .open(&mut keep_open)
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
+        .order(egui::Order::Foreground)
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
         .fixed_size(egui::vec2(max_w, 0.0))
         .max_height(max_h)
@@ -133,8 +168,17 @@ pub fn show_updater(ctx: &egui::Context, updater: &mut Updater) {
                 .inner_margin(egui::Margin::same(16)),
         )
         .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Updates").size(20.0).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if kit::button(ui, "Close", kit::Tone::Normal, false).clicked() {
+                        keep_open = false;
+                    }
+                });
+            });
+            ui.add_space(6.0);
             ScrollArea::vertical()
-                .max_height((max_h - 68.0).max(120.0))
+                .max_height((max_h - 92.0).max(120.0))
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -186,7 +230,7 @@ pub fn show_updater(ctx: &egui::Context, updater: &mut Updater) {
                                 }
                             });
                         }
-                        UpdateStatus::Downloading { info, received, total } => {
+                        UpdateStatus::Downloading { info, received, total, phase } => {
                             ui.label(format!("Downloading {}...", info.window_label()));
                             let frac = total.filter(|&t| t > 0).map(|t| (received as f32 / t as f32).clamp(0.0, 1.0));
                             let mb = received as f32 / (1024.0 * 1024.0);
@@ -195,31 +239,64 @@ pub fn show_updater(ctx: &egui::Context, updater: &mut Updater) {
                                 _ => format!("{mb:.1} MB"),
                             };
                             ui.add(egui::ProgressBar::new(frac.unwrap_or(0.0)).text(label).fill(theme::CYAN));
+                            ui.label(RichText::new(phase).color(theme::CYAN));
+                            if updater.needs_permission() {
+                                ui.add_space(8.0);
+                                kit::card(ui, |ui| {
+                                    ui.label(RichText::new("Android needs your OK once").strong().color(theme::WARN));
+                                    ui.label("While it downloads, tap Open Android settings, turn on \"Allow from this source\", then come back here: the update installs automatically.");
+                                    ui.add_space(4.0);
+                                    if kit::button(ui, "Open Android settings", kit::Tone::Primary, false).clicked() {
+                                        #[cfg(target_os = "android")]
+                                        crate::platform::android::installer::open_settings();
+                                    }
+                                });
+                            }
                             ui.add_space(6.0);
                             if kit::button(ui, "Cancel", kit::Tone::Normal, false).clicked() {
                                 updater.cancel_download();
                             }
                         }
-                        UpdateStatus::NeedsPermission { info, apk_path } => {
-                            ui.label(RichText::new("Allow installing updates").strong().color(theme::WARN));
-                            ui.label("Turn on \"Allow from this source\" in Android Settings, then come back here.");
+                        UpdateStatus::ReadyToInstall { info, apk_path, note } => {
+                            let needs_perm = updater.needs_permission();
+                            ui.label(
+                                RichText::new(format!("{} is downloaded and verified", info.window_label()))
+                                    .strong()
+                                    .color(theme::OK),
+                            );
+                            if let Some(n) = note {
+                                ui.label(RichText::new(n).color(theme::TEXT));
+                            } else if needs_perm {
+                                ui.label("Turn on \"Allow from this source\" in Android Settings, then come back here to install.");
+                            } else {
+                                ui.label("Tap Install to update. Android may ask you to confirm.");
+                            }
                             ui.add_space(8.0);
                             ui.horizontal_wrapped(|ui| {
-                                if kit::button(ui, "Open Android settings", kit::Tone::Primary, false).clicked() {
-                                    #[cfg(target_os = "android")]
-                                    crate::platform::android::installer::open_settings();
-                                }
-                                if kit::button(ui, "Install now", kit::Tone::Normal, false).clicked() {
+                                if needs_perm {
+                                    if kit::button(ui, "Open Android settings", kit::Tone::Primary, false).clicked() {
+                                        #[cfg(target_os = "android")]
+                                        crate::platform::android::installer::open_settings();
+                                    }
+                                } else if kit::button(ui, "Install", kit::Tone::Primary, false).clicked() {
                                     updater.retry_install(info, apk_path);
+                                }
+                                if kit::button(ui, "Cancel", kit::Tone::Normal, false).clicked() {
+                                    updater.cancel_download();
                                 }
                             });
                         }
-                        UpdateStatus::Installing { info, message } => {
+                        UpdateStatus::Installing { info, message, .. } => {
                             ui.horizontal(|ui| {
                                 ui.spinner();
                                 ui.label(format!("Installing {}...", info.window_label()));
                             });
                             ui.label(RichText::new(message).color(theme::MUTED));
+                            ui.label(
+                                RichText::new("The app closes while Android replaces it. If it doesn't reopen by itself, open it again.")
+                                    .size(13.0)
+                                    .color(theme::MUTED),
+                            );
                         }
                         UpdateStatus::Error(err) => {
                             ui.label(RichText::new(err).color(Color32::from_rgb(0xef, 0x5b, 0x5b)));
