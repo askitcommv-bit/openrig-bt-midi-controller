@@ -14,6 +14,7 @@ use crate::model::{BackupFile, ImportedFile, Layout, LayoutFile, Orientation};
 use crate::platform::files::{self, FileKind, FileOutcome, FileRequest};
 use crate::platform::{self, motion, prompt, window};
 use crate::store::{Settings, Store};
+use crate::support::Support;
 use crate::theme;
 use crate::updater::Updater;
 use eframe::egui;
@@ -88,7 +89,7 @@ pub struct App {
     core_ask: Option<CoreAsk>,
     update_label: Option<String>,
     updater: Updater,
-    about_open: bool,
+    support: Support,
     export_json: Option<String>,
     toast: Option<(String, Instant)>,
     inline_ask: Option<InlineAsk>,
@@ -127,8 +128,8 @@ impl eframe::App for App {
         if crate::platform::android::back::take() {
             if self.updater.open {
                 self.updater.open = false;
-            } else if self.about_open {
-                self.about_open = false;
+            } else if self.support.open {
+                self.support.close_modal();
             } else if self.inline_ask.is_some() || self.confirm_delete.is_some() {
                 self.back();
             } else if self.screen == Screen::Play && play::dismiss_card(self) {
@@ -144,11 +145,11 @@ impl eframe::App for App {
         self.frame(ctx);
         match self.core_ask.take() {
             Some(CoreAsk::Updates) => self.updater.open_window(),
-            Some(CoreAsk::About) => self.about_open = true,
+            Some(CoreAsk::About) => self.support.open_modal(),
             None => {}
         }
         about::show_updater(ctx, &mut self.updater);
-        about::show_about(ctx, &mut self.about_open);
+        about::show_about(ctx, &mut self.support);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -176,6 +177,7 @@ impl App {
         let ctx = cc.egui_ctx.clone();
         platform::wake::set(&ctx);
         kit::style(&ctx);
+        let support = Support::open(&data_dir);
         let (store, mut settings, mut layouts) = Store::open(data_dir);
         if layouts.is_empty() {
             for t in crate::templates::ALL.iter().take(3) {
@@ -210,7 +212,7 @@ impl App {
             core_ask: None,
             update_label: None,
             updater,
-            about_open: false,
+            support,
             export_json: None,
             toast: None,
             inline_ask: None,
@@ -222,6 +224,10 @@ impl App {
             focused: true,
             settle: None,
         }
+    }
+
+    pub(super) fn modal_open(&self) -> bool {
+        self.updater.open || self.support.open || self.inline_ask.is_some() || self.confirm_delete.is_some()
     }
 
     fn layout(&self) -> &Layout {
@@ -565,8 +571,8 @@ impl App {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             if self.updater.open {
                 self.updater.open = false;
-            } else if self.about_open {
-                self.about_open = false;
+            } else if self.support.open {
+                self.support.close_modal();
             } else {
                 self.back();
             }

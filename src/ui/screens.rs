@@ -263,8 +263,23 @@ pub fn templates(app: &mut App, ctx: &egui::Context, now: Instant) {
 // --- Settings ----------------------------------------------------------------------------------
 
 pub fn settings(app: &mut App, ctx: &egui::Context) {
-    page(app, ctx, "Settings", |_, _| {}, |app, ui| {
-        kit::heading(ui, "Bluetooth");
+    page(
+        app,
+        ctx,
+        "Settings",
+        |app, ui| {
+            let (r, resp) = ui.allocate_exact_size(vec2(kit::TOUCH, kit::TOUCH), Sense::click());
+            if resp.is_pointer_button_down_on() || app.support.open {
+                ui.painter().circle_filled(r.center(), 20.0, theme::CARD_HOVER);
+            }
+            kit::paint_heart(ui.painter(), r.center(), 18.0, theme::HEART);
+            if resp.on_hover_text("Support & About").clicked() {
+                app.core_ask = Some(CoreAsk::About);
+            }
+        },
+        |app, ui| {
+            super::about::show_welcome_card(ui, &mut app.support);
+            kit::heading(ui, "Bluetooth");
         kit::card(ui, |ui| bluetooth(app, ui));
         kit::heading(ui, "Playing");
         kit::card(ui, |ui| {

@@ -21,6 +21,7 @@ pub mod midi;
 pub mod model;
 pub mod platform;
 pub mod store;
+pub mod support;
 pub mod templates;
 pub mod theme;
 pub mod ui;

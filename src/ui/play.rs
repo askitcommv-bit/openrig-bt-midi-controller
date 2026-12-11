@@ -3,7 +3,7 @@
 //! frame its message leaves. A slim bar on top shows the link, the pages and the edit button,
 //! which opens edit mode only after a one-second hold (a stray foot never does).
 
-use super::{draw, kit, App, Screen};
+use super::{draw, kit, App, CoreAsk, Screen};
 use crate::engine::{Geo, TouchKey};
 use crate::link::State;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind};
@@ -49,10 +49,11 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: Instant) {
     let bar = Rect::from_min_size(safe.min, vec2(safe.width(), BAR_H));
     let edit_w = 84.0;
     let edit_btn = Rect::from_min_size(pos2(bar.right() - edit_w - MARGIN, bar.top() + 4.0), vec2(edit_w, BAR_H - 8.0));
-    let tabs = page_tabs(app, bar, edit_btn);
+    let heart_btn = Rect::from_min_size(pos2(edit_btn.left() - 42.0, bar.top() + 4.0), vec2(36.0, BAR_H - 8.0));
+    let tabs = page_tabs(app, bar, heart_btn);
 
     // --- Input first: same-frame response ---
-    let events = ctx.input(|i| i.events.clone());
+    let events = if app.modal_open() { Vec::new() } else { ctx.input(|i| i.events.clone()) };
     let geo = Geo { w: canvas.width(), h: canvas.height() };
     let android = cfg!(target_os = "android");
     for ev in events {
@@ -86,6 +87,9 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: Instant) {
                         enter_edit(app, ctx, now);
                         return;
                     }
+                } else if heart_btn.expand(4.0).contains(pos) {
+                    app.play.captured.insert(key);
+                    app.core_ask = Some(CoreAsk::About);
                 } else if let Some((_, p)) = tabs.iter().find(|(r, _)| r.contains(pos)) {
                     app.set_page(*p);
                     app.play.captured.insert(key);
@@ -144,7 +148,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: Instant) {
                 p.text(canvas.center(), Align2::CENTER_CENTER, "Empty page: tap Edit (top right) to add controls", FontId::proportional(18.0), theme::MUTED);
             }
         }
-        bar_ui(app, ui, bar, edit_btn, &tabs, now);
+        bar_ui(app, ui, bar, heart_btn, edit_btn, &tabs, now);
     });
     connect_card(app, ctx, canvas);
 }
@@ -191,12 +195,12 @@ fn link_text(app: &App) -> (Color32, String) {
     }
 }
 
-fn bar_ui(app: &mut App, ui: &mut egui::Ui, bar: Rect, edit_btn: Rect, tabs: &[(Rect, usize)], now: Instant) {
+fn bar_ui(app: &mut App, ui: &mut egui::Ui, bar: Rect, heart_btn: Rect, edit_btn: Rect, tabs: &[(Rect, usize)], now: Instant) {
     let p = ui.painter();
     let (dot, text) = status_text(app);
     let left = pos2(bar.left() + MARGIN + 6.0, bar.center().y);
     p.circle_filled(left, 6.0, dot);
-    let max_w = tabs.first().map_or(edit_btn.left() - left.x - 160.0, |(r, _)| r.left() - left.x - 24.0).max(60.0);
+    let max_w = tabs.first().map_or(heart_btn.left() - left.x - 120.0, |(r, _)| r.left() - left.x - 24.0).max(60.0);
     let g = kit::fit_text(p, &text, 15.0, 11.0, max_w, theme::TEXT);
     let text_w = g.size().x;
     p.galley(pos2(left.x + 14.0, bar.center().y - g.size().y / 2.0), g, theme::TEXT);
@@ -210,7 +214,7 @@ fn bar_ui(app: &mut App, ui: &mut egui::Ui, bar: Rect, edit_btn: Rect, tabs: &[(
     }
     let status_rect = Rect::from_min_max(
         pos2(bar.left() + MARGIN, bar.top()),
-        pos2((status_right + 12.0).min(edit_btn.left() - 8.0), bar.bottom()),
+        pos2((status_right + 12.0).min(heart_btn.left() - 8.0), bar.bottom()),
     );
     let status_resp = ui.interact(status_rect, ui.id().with("status-tap"), Sense::click());
     let status_resp = if let State::Connected { rssi: Some(dbm), .. } = app.link.state() {
@@ -243,8 +247,16 @@ fn bar_ui(app: &mut App, ui: &mut egui::Ui, bar: Rect, edit_btn: Rect, tabs: &[(
     if app.settings.latency_readout {
         let s = app.link.stats();
         let t = format!("notify {:.2} ms · max queue {:.1} ms · {} pkts", s.last_notify_us as f32 / 1000.0, s.max_queue_wait_us as f32 / 1000.0, s.packets);
-        p.text(pos2(edit_btn.left() - 10.0, bar.center().y), Align2::RIGHT_CENTER, t, FontId::proportional(12.0), theme::MUTED);
+        p.text(pos2(heart_btn.left() - 10.0, bar.center().y), Align2::RIGHT_CENTER, t, FontId::proportional(12.0), theme::MUTED);
     }
+
+    // Red heart button (Support & About + supporters' shout-outs wall).
+    let heart_fill = if app.support.open { theme::CARD_HOVER } else { Color32::TRANSPARENT };
+    p.rect_filled(heart_btn, CornerRadius::same(8), heart_fill);
+    kit::paint_heart(p, heart_btn.center(), 16.0, theme::HEART);
+    let _ = ui
+        .interact(heart_btn, ui.id().with("play-heart"), Sense::hover())
+        .on_hover_text("Support & About OpenRig BT MIDI Controller");
 
     // The Edit button: tap to edit (or hold 1s when Settings > Hold Edit button is enabled).
     let holding = app.play.hold.map(|(_, t)| (now.duration_since(t).as_secs_f32() / HOLD.as_secs_f32()).min(1.0));

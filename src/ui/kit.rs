@@ -305,6 +305,24 @@ pub fn signal_bars(painter: &egui::Painter, rect: Rect, rssi: i16) {
     }
 }
 
+/// Paints a crisp filled vector heart centered at `center` with span `size`.
+pub fn paint_heart(painter: &egui::Painter, center: egui::Pos2, size: f32, color: Color32) {
+    let s = size * 0.5;
+    let r = s * 0.54;
+    let top_y = center.y - s * 0.24;
+    let lx = center.x - s * 0.44;
+    let rx = center.x + s * 0.44;
+    painter.circle_filled(pos2(lx, top_y), r, color);
+    painter.circle_filled(pos2(rx, top_y), r, color);
+    let pts = vec![
+        pos2(lx - r * 0.92, top_y + r * 0.28),
+        pos2(center.x, top_y - r * 0.15),
+        pos2(rx + r * 0.92, top_y + r * 0.28),
+        pos2(center.x, center.y + s * 0.96),
+    ];
+    painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+}
+
 /// Text that fits `max_w` at most `size` points (shrinking down to `min`), as a galley.
 pub fn fit_text(painter: &egui::Painter, text: &str, size: f32, min: f32, max_w: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
     let mut s = size;

@@ -16,7 +16,6 @@ pub const OK: Color32 = Color32::from_rgb(0x4c, 0xd1, 0x7a);
 pub const WARN: Color32 = Color32::from_rgb(0xf2, 0xb1, 0x3c);
 pub const ERR: Color32 = Color32::from_rgb(0xef, 0x5b, 0x5b);
 pub const CYAN: Color32 = Color32::from_rgb(75, 215, 235);
-#[allow(dead_code)]
 pub const HEART: Color32 = Color32::from_rgb(0xe0, 0x3a, 0x3e);
 
 pub fn apply(ctx: &egui::Context) {

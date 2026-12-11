@@ -6,7 +6,7 @@ Built in the OpenRig dark visual design language so it feels right at home along
 
 <p align="center"><img src="android/icon-512.png" width="160" alt="OpenRig BT MIDI Controller icon"></p>
 
-**[Support OpenRig](https://askit.fun/openrig/support/?app=btmidi)**: Free, open source, no ads and no tracking.
+**[Support OpenRig BT MIDI Controller](https://askit.fun/btmidi/support/)**: Free, open source, no ads and no tracking.
 
 ## Download
 
