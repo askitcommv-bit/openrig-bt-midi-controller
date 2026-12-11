@@ -4,7 +4,9 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -23,6 +25,28 @@ public final class OpenRigPlatform {
     /** The app's cache folder ({@code Context.getCacheDir()}). */
     public static String cacheDir(Context c) {
         return c.getCacheDir().getAbsolutePath();
+    }
+
+    /**
+     * Current battery level and charging state from Android's sticky battery broadcast
+     * (zero permissions). Returns {@code -1} if unavailable, otherwise {@code pct | (charging ? 0x100 : 0)}.
+     */
+    public static int batteryInfo(Context c) {
+        try {
+            Intent i = c.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (i == null) return -1;
+            int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+            if (level < 0 || scale <= 0) return -1;
+            int pct = Math.max(0, Math.min(100, (level * 100) / scale));
+            int status = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+            int plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
+            boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                    || (plugged != 0 && status == BatteryManager.BATTERY_STATUS_FULL);
+            return pct | (charging ? 0x100 : 0);
+        } catch (Exception e) {
+            return -1;
+        }
     }
 
     /** Opens {@code url} in the browser ({@code ACTION_VIEW}). */

@@ -305,6 +305,60 @@ pub fn signal_bars(painter: &egui::Painter, rect: Rect, rssi: i16) {
     }
 }
 
+/// Colour for a battery icon/label based on charge level and charging state.
+pub fn battery_color(b: crate::platform::Battery) -> Color32 {
+    if b.charging {
+        theme::OK
+    } else if b.percent <= 15 {
+        theme::ERR
+    } else if b.percent <= 30 {
+        theme::WARN
+    } else {
+        theme::TEXT
+    }
+}
+
+/// Paints a crisp horizontal battery icon with fill level and, when charging, a lightning bolt.
+pub fn battery_icon(painter: &egui::Painter, rect: Rect, b: crate::platform::Battery) {
+    let col = battery_color(b);
+    let nub_w = 2.5;
+    let body = Rect::from_min_max(rect.min, pos2((rect.right() - nub_w - 1.0).max(rect.left() + 8.0), rect.bottom()));
+    let nub_h = (body.height() * 0.44).max(4.0);
+    let nub = Rect::from_min_size(pos2(body.right() + 0.5, body.center().y - nub_h / 2.0), vec2(nub_w, nub_h));
+
+    let border_col = if b.charging || b.percent <= 30 { col } else { theme::MUTED };
+    painter.rect_stroke(body, CornerRadius::same(3), line(1.3, border_col), StrokeKind::Inside);
+    painter.rect_filled(nub, CornerRadius::same(1), border_col);
+
+    let inner = body.shrink(2.2);
+    if inner.width() > 1.0 && inner.height() > 1.0 {
+        let frac = (f32::from(b.percent) / 100.0).clamp(0.0, 1.0);
+        let fill_w = (inner.width() * frac).max(if b.percent > 0 { 1.5 } else { 0.0 });
+        if fill_w > 0.0 {
+            let fill_rect = Rect::from_min_size(inner.min, vec2(fill_w, inner.height()));
+            let fill_col = if b.charging { col.gamma_multiply(0.55) } else { col };
+            painter.rect_filled(fill_rect, CornerRadius::same(1), fill_col);
+        }
+    }
+
+    if b.charging {
+        // Crisp lightning bolt across the battery body.
+        let c = body.center();
+        let w = body.width() * 0.24;
+        let h = body.height() * 0.44;
+        let bolt = [
+            pos2(c.x + w * 0.25, c.y - h),
+            pos2(c.x - w, c.y + h * 0.08),
+            pos2(c.x + w * 0.08, c.y + h * 0.08),
+            pos2(c.x - w * 0.25, c.y + h),
+            pos2(c.x + w, c.y - h * 0.08),
+            pos2(c.x - w * 0.08, c.y - h * 0.08),
+        ];
+        painter.add(egui::Shape::closed_line(bolt.to_vec(), line(2.4, theme::BG)));
+        painter.add(egui::Shape::closed_line(bolt.to_vec(), line(1.3, Color32::WHITE)));
+    }
+}
+
 /// Paints a crisp filled vector heart centered at `center` with span `size`.
 pub fn paint_heart(painter: &egui::Painter, center: egui::Pos2, size: f32, color: Color32) {
     let s = size * 0.5;
@@ -346,5 +400,21 @@ mod tests {
         assert_eq!(signal_quality(-72), (3, "Good", theme::OK));
         assert_eq!(signal_quality(-80), (2, "Fair", theme::WARN));
         assert_eq!(signal_quality(-92), (1, "Weak", theme::ERR));
+    }
+
+    #[test]
+    fn battery_packing_and_colors() {
+        use crate::platform::Battery;
+        assert_eq!(Battery::from_packed(-1), None);
+        let b84 = Battery::from_packed(84).unwrap();
+        assert_eq!(b84, Battery { percent: 84, charging: false });
+        assert_eq!(battery_color(b84), theme::TEXT);
+        let b25 = Battery::from_packed(25).unwrap();
+        assert_eq!(battery_color(b25), theme::WARN);
+        let b10 = Battery::from_packed(10).unwrap();
+        assert_eq!(battery_color(b10), theme::ERR);
+        let bchg = Battery::from_packed(10 | 0x100).unwrap();
+        assert_eq!(bchg, Battery { percent: 10, charging: true });
+        assert_eq!(battery_color(bchg), theme::OK);
     }
 }

@@ -62,7 +62,10 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: Instant) {
     let edit_w = 84.0;
     let edit_btn = Rect::from_min_size(pos2(bar.right() - edit_w - MARGIN, bar.top() + 4.0), vec2(edit_w, BAR_H - 8.0));
     let heart_btn = Rect::from_min_size(pos2(edit_btn.left() - 42.0, bar.top() + 4.0), vec2(36.0, BAR_H - 8.0));
-    let tabs = page_tabs(app, bar, heart_btn);
+    let battery = crate::platform::battery();
+    let batt_rect = battery.map(|_| Rect::from_min_size(pos2(heart_btn.left() - 78.0, bar.top() + 4.0), vec2(72.0, BAR_H - 8.0)));
+    let right_bound = batt_rect.unwrap_or(heart_btn);
+    let tabs = page_tabs(app, bar, right_bound);
 
     // --- Input first: same-frame response ---
     let events = if app.modal_open() { Vec::new() } else { ctx.input(|i| i.events.clone()) };
@@ -196,7 +199,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: Instant) {
                 p.text(canvas.center(), Align2::CENTER_CENTER, "Empty page: tap Edit (top right) to add controls", FontId::proportional(18.0), theme::MUTED);
             }
         }
-        bar_ui(app, ui, bar, heart_btn, edit_btn, &tabs, now);
+        bar_ui(app, ui, bar, battery, batt_rect, heart_btn, edit_btn, &tabs, now);
     });
     connect_card(app, ctx, canvas);
 }
@@ -243,12 +246,24 @@ fn link_text(app: &App) -> (Color32, String) {
     }
 }
 
-fn bar_ui(app: &mut App, ui: &mut egui::Ui, bar: Rect, heart_btn: Rect, edit_btn: Rect, tabs: &[(Rect, usize)], now: Instant) {
+#[allow(clippy::too_many_arguments)]
+fn bar_ui(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    bar: Rect,
+    battery: Option<crate::platform::Battery>,
+    batt_rect: Option<Rect>,
+    heart_btn: Rect,
+    edit_btn: Rect,
+    tabs: &[(Rect, usize)],
+    now: Instant,
+) {
     let p = ui.painter();
+    let right_bound = batt_rect.unwrap_or(heart_btn);
     let (dot, text) = status_text(app);
     let left = pos2(bar.left() + MARGIN + 6.0, bar.center().y);
     p.circle_filled(left, 6.0, dot);
-    let max_w = tabs.first().map_or(heart_btn.left() - left.x - 120.0, |(r, _)| r.left() - left.x - 24.0).max(60.0);
+    let max_w = tabs.first().map_or(right_bound.left() - left.x - 120.0, |(r, _)| r.left() - left.x - 24.0).max(60.0);
     let g = kit::fit_text(p, &text, 15.0, 11.0, max_w, theme::TEXT);
     let text_w = g.size().x;
     p.galley(pos2(left.x + 14.0, bar.center().y - g.size().y / 2.0), g, theme::TEXT);
@@ -262,7 +277,7 @@ fn bar_ui(app: &mut App, ui: &mut egui::Ui, bar: Rect, heart_btn: Rect, edit_btn
     }
     let status_rect = Rect::from_min_max(
         pos2(bar.left() + MARGIN, bar.top()),
-        pos2((status_right + 12.0).min(heart_btn.left() - 8.0), bar.bottom()),
+        pos2((status_right + 12.0).min(right_bound.left() - 8.0), bar.bottom()),
     );
     let status_resp = ui.interact(status_rect, ui.id().with("status-tap"), Sense::click());
     let status_resp = if let State::Connected { rssi: Some(dbm), .. } = app.link.state() {
@@ -295,7 +310,27 @@ fn bar_ui(app: &mut App, ui: &mut egui::Ui, bar: Rect, heart_btn: Rect, edit_btn
     if app.settings.latency_readout {
         let s = app.link.stats();
         let t = format!("notify {:.2} ms · max queue {:.1} ms · {} pkts", s.last_notify_us as f32 / 1000.0, s.max_queue_wait_us as f32 / 1000.0, s.packets);
-        p.text(pos2(heart_btn.left() - 10.0, bar.center().y), Align2::RIGHT_CENTER, t, FontId::proportional(12.0), theme::MUTED);
+        p.text(pos2(right_bound.left() - 10.0, bar.center().y), Align2::RIGHT_CENTER, t, FontId::proportional(12.0), theme::MUTED);
+    }
+
+    // Battery icon + percentage (and charging bolt when plugged in).
+    if let (Some(b), Some(br)) = (battery, batt_rect) {
+        let icon_rect = Rect::from_min_size(pos2(br.left() + 2.0, br.center().y - 7.0), vec2(26.0, 14.0));
+        kit::battery_icon(p, icon_rect, b);
+        let text_col = if b.charging || b.percent <= 30 { kit::battery_color(b) } else { theme::MUTED };
+        p.text(
+            pos2(icon_rect.right() + 5.0, br.center().y),
+            Align2::LEFT_CENTER,
+            format!("{}%", b.percent),
+            FontId::proportional(13.0),
+            text_col,
+        );
+        let tip = if b.charging {
+            format!("Battery: {}% (charging)", b.percent)
+        } else {
+            format!("Battery: {}%", b.percent)
+        };
+        let _ = ui.interact(br, ui.id().with("play-battery"), Sense::hover()).on_hover_text(tip);
     }
 
     // Red heart button (Support & About + supporters' shout-outs wall).

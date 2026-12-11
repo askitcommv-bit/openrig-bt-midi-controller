@@ -15,6 +15,38 @@ pub mod window;
 #[cfg(target_os = "android")]
 pub mod android;
 
+/// Current device battery reading (Android only; `None` on desktop).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Battery {
+    pub percent: u8,
+    pub charging: bool,
+}
+
+impl Battery {
+    /// Decodes `pct | (charging ? 0x100 : 0)` from Android's `OpenRigPlatform.batteryInfo`, or `None` if `< 0`.
+    pub fn from_packed(packed: i32) -> Option<Self> {
+        if packed < 0 {
+            return None;
+        }
+        Some(Self {
+            percent: (packed & 0xFF).min(100) as u8,
+            charging: (packed & 0x100) != 0,
+        })
+    }
+}
+
+/// Current battery level and charging state (cached every 10 s on Android; `None` on desktop).
+pub fn battery() -> Option<Battery> {
+    #[cfg(target_os = "android")]
+    {
+        android::intents::battery()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
 /// A haptic pulse ([`haptic`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Haptic {
