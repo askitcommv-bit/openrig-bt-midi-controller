@@ -1,0 +1,9 @@
+/target/
+/dist/
+packaging/keystore.properties
+*.jks
+*.keystore
+*.apk
+*.apk.sha256
+.DS_Store
+Thumbs.db
