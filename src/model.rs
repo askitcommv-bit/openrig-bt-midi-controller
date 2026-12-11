@@ -14,7 +14,7 @@ pub const FILE_VERSION: u32 = 1;
 pub const FILE_EXT: &str = ".btmidi.json";
 
 /// Smallest control, as a fraction of the play area.
-pub const MIN_SIZE: f32 = 0.04;
+pub const MIN_SIZE: f32 = 0.025;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -468,7 +468,7 @@ impl Layout {
             self.name = "Layout".into();
         }
         self.name.truncate(60);
-        self.grid = self.grid.clamp(4, 64);
+        self.grid = self.grid.clamp(2, 96);
         if self.pages.is_empty() {
             self.pages.push(Page { name: String::new(), controls: Vec::new() });
         }

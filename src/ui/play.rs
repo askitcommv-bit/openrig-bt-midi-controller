@@ -47,7 +47,8 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: Instant) {
     let safe = ctx.screen_rect();
     let canvas = canvas_rect(safe);
     let bar = Rect::from_min_size(safe.min, vec2(safe.width(), BAR_H));
-    let edit_btn = Rect::from_min_size(pos2(bar.right() - BAR_H - 4.0, bar.top()), vec2(BAR_H + 4.0, BAR_H));
+    let edit_w = 84.0;
+    let edit_btn = Rect::from_min_size(pos2(bar.right() - edit_w - MARGIN, bar.top() + 4.0), vec2(edit_w, BAR_H - 8.0));
     let tabs = page_tabs(app, bar, edit_btn);
 
     // --- Input first: same-frame response ---
@@ -77,9 +78,14 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: Instant) {
         let norm = |p: Pos2| ((p.x - canvas.left()) / canvas.width(), (p.y - canvas.top()) / canvas.height());
         match phase {
             Phase::Start => {
-                if edit_btn.contains(pos) {
-                    app.play.hold = Some((key, now));
+                if edit_btn.expand(6.0).contains(pos) {
                     app.play.captured.insert(key);
+                    if app.settings.lock_edit_button {
+                        app.play.hold = Some((key, now));
+                    } else {
+                        enter_edit(app, ctx, now);
+                        return;
+                    }
                 } else if let Some((_, p)) = tabs.iter().find(|(r, _)| r.contains(pos)) {
                     app.set_page(*p);
                     app.play.captured.insert(key);
@@ -106,6 +112,9 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: Instant) {
                 if app.play.captured.remove(&key) {
                     if app.play.hold.is_some_and(|(k, _)| k == key) {
                         app.play.hold = None;
+                        if app.settings.lock_edit_button {
+                            app.toast("Hold Edit for 1 second to unlock");
+                        }
                     }
                 } else {
                     let outs = app.engine.end(&app.layouts[app.active], key, now);
@@ -116,13 +125,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: Instant) {
     }
     if let Some((_, since)) = app.play.hold {
         if now.duration_since(since) >= HOLD {
-            app.play.hold = None;
-            app.play.captured.clear();
-            let outs = app.engine.release_all(&app.layouts[app.active], now);
-            app.run(outs);
-            crate::platform::haptic(crate::platform::Haptic::Click);
-            app.screen = Screen::Edit;
-            ctx.request_repaint();
+            enter_edit(app, ctx, now);
             return;
         }
     }
@@ -138,7 +141,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: Instant) {
                 draw::control(&p, r.shrink(2.0), c, &app.engine.state(c.id), opts);
             }
             if page.controls.is_empty() {
-                p.text(canvas.center(), Align2::CENTER_CENTER, "Empty page: hold the pencil (top right) to add controls", FontId::proportional(18.0), theme::MUTED);
+                p.text(canvas.center(), Align2::CENTER_CENTER, "Empty page: tap Edit (top right) to add controls", FontId::proportional(18.0), theme::MUTED);
             }
         }
         bar_ui(app, ui, bar, edit_btn, &tabs, now);
@@ -229,15 +232,30 @@ fn bar_ui(app: &mut App, ui: &mut egui::Ui, bar: Rect, edit_btn: Rect, tabs: &[(
         p.text(pos2(edit_btn.left() - 10.0, bar.center().y), Align2::RIGHT_CENTER, t, FontId::proportional(12.0), theme::MUTED);
     }
 
-    // The edit button: a pencil in a ring that fills while held.
-    let c = edit_btn.center();
+    // The Edit button: tap to edit (or hold 1s when Settings > Hold Edit button is enabled).
     let holding = app.play.hold.map(|(_, t)| (now.duration_since(t).as_secs_f32() / HOLD.as_secs_f32()).min(1.0));
-    p.circle(c, 17.0, if holding.is_some() { theme::CARD_HOVER } else { theme::PANEL }, kit::line(1.0, theme::LINE));
+    let fill = if holding.is_some() { theme::CARD_HOVER } else { theme::CARD };
+    let border = if holding.is_some() { theme::CYAN } else { theme::LINE };
+    p.rect(edit_btn, CornerRadius::same(18), fill, kit::line(1.0, border), StrokeKind::Inside);
     if let Some(t) = holding {
-        kit::ring(p, c, 17.0, t, theme::CYAN, 3.0);
+        let prog = Rect::from_min_size(edit_btn.min, vec2(edit_btn.width() * t, edit_btn.height()));
+        p.rect_filled(prog, CornerRadius::same(18), theme::CYAN.gamma_multiply(0.28));
     }
-    pencil(p, c, 9.0, if holding.is_some() { theme::CYAN } else { theme::MUTED });
-    let _ = ui.interact(edit_btn, ui.id().with("edit-hold"), Sense::hover()).on_hover_text("Hold for a second to edit");
+    let fg = if holding.is_some() { theme::CYAN } else { theme::TEXT };
+    pencil(p, pos2(edit_btn.left() + 20.0, edit_btn.center().y), 7.5, fg);
+    p.text(pos2(edit_btn.left() + 34.0, edit_btn.center().y), Align2::LEFT_CENTER, "Edit", FontId::proportional(14.5), fg);
+    let hint = if app.settings.lock_edit_button { "Hold for 1 second to edit" } else { "Edit layout" };
+    let _ = ui.interact(edit_btn, ui.id().with("edit-hold"), Sense::hover()).on_hover_text(hint);
+}
+
+fn enter_edit(app: &mut App, ctx: &egui::Context, now: Instant) {
+    app.play.hold = None;
+    app.play.captured.clear();
+    let outs = app.engine.release_all(&app.layouts[app.active], now);
+    app.run(outs);
+    crate::platform::haptic(crate::platform::Haptic::Click);
+    app.screen = Screen::Edit;
+    ctx.request_repaint();
 }
 
 /// A pencil drawn with lines (no font glyph needed).

@@ -264,6 +264,7 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
             changed |= kit::switch(ui, &mut s.show_midi, "Show what controls send", "A small caption on each control, e.g. CC 20 · ch 1");
             changed |= kit::switch(ui, &mut s.latency_readout, "Send-time readout", "Bluetooth timing in the play bar, and each send in the log (for latency tests)");
             changed |= kit::switch(ui, &mut s.snap, "Snap to grid while editing", "");
+            changed |= kit::switch(ui, &mut s.lock_edit_button, "Hold Edit button to unlock", "Require a 1-second hold on the Edit button in Play mode (for stage use)");
             if changed {
                 app.save_settings();
             }

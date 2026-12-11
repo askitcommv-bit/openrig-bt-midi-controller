@@ -27,6 +27,8 @@ pub struct Settings {
     /// The send-time readout in the play bar.
     pub latency_readout: bool,
     pub snap: bool,
+    /// Require holding the Edit button for 1 second in Play mode (stage lock).
+    pub lock_edit_button: bool,
     /// The "how to connect" card was put away.
     pub connect_help_hidden: bool,
 }
@@ -41,6 +43,7 @@ impl Default for Settings {
             show_midi: true,
             latency_readout: false,
             snap: true,
+            lock_edit_button: false,
             connect_help_hidden: false,
         }
     }

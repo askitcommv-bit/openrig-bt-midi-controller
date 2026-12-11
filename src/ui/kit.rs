@@ -280,22 +280,6 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
-/// A round progress ring (0..1) around `center`.
-pub fn ring(painter: &egui::Painter, center: egui::Pos2, radius: f32, t: f32, color: Color32, width: f32) {
-    let n = 48;
-    let end = (t.clamp(0.0, 1.0) * n as f32).round() as usize;
-    if end < 1 {
-        return;
-    }
-    let pts: Vec<egui::Pos2> = (0..=end)
-        .map(|i| {
-            let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * i as f32 / n as f32;
-            center + vec2(a.cos(), a.sin()) * radius
-        })
-        .collect();
-    painter.add(egui::Shape::line(pts, line(width, color)));
-}
-
 /// Text that fits `max_w` at most `size` points (shrinking down to `min`), as a galley.
 pub fn fit_text(painter: &egui::Painter, text: &str, size: f32, min: f32, max_w: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
     let mut s = size;

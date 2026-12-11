@@ -334,7 +334,13 @@ fn from_status(st: &ble::Status) -> State {
             State::Starting
         }
     } else {
-        State::Connected { hosts: st.hosts.iter().map(|h| h.name.clone()).collect(), listening: st.listening().count() }
+        let listening = st.listening().count();
+        let hosts = if listening > 0 {
+            st.listening().map(|h| h.name.clone()).collect()
+        } else {
+            st.hosts.iter().map(|h| h.name.clone()).collect()
+        };
+        State::Connected { hosts, listening }
     }
 }
 

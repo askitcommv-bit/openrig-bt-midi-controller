@@ -10,7 +10,7 @@ use crate::theme;
 use std::time::{Duration, Instant};
 
 /// Touch radius of a resize handle, points.
-const HANDLE: f32 = 22.0;
+const HANDLE: f32 = 26.0;
 const HISTORY_MAX: usize = 80;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -88,8 +88,8 @@ fn corners(r: Rect) -> [Pos2; 4] {
 
 /// Grid steps across and down (cells come out square on screen).
 fn grid(layout: &Layout, aspect: f32) -> (f32, f32) {
-    let cols = f32::from(layout.grid.max(4));
-    let rows = (cols / aspect).round().max(2.0);
+    let cols = f32::from(layout.grid.clamp(2, 96));
+    let rows = (cols / aspect).round().max(1.0);
     (1.0 / cols, 1.0 / rows)
 }
 
@@ -153,11 +153,52 @@ fn toolbar(app: &mut App, ui: &mut Ui, ctx: &egui::Context) {
             app.edit.redo(&mut app.layouts[app.active]);
             app.layout_changed();
         }
-        let snap_label = if app.settings.snap { "Snap: on" } else { "Snap: off" };
-        if !narrow && kit::button(ui, snap_label, if app.settings.snap { kit::Tone::Normal } else { kit::Tone::Quiet }, false).clicked() {
-            app.settings.snap = !app.settings.snap;
-            app.save_settings();
+        let grid_label = if app.settings.snap {
+            format!("Grid: {} ▾", app.layout().grid)
+        } else {
+            "Grid: free ▾".to_string()
+        };
+        let gb = kit::button(ui, &grid_label, if app.settings.snap { kit::Tone::Normal } else { kit::Tone::Quiet }, false);
+        let gpid = ui.make_persistent_id("grid-menu");
+        if gb.clicked() {
+            ui.memory_mut(|m| m.toggle_popup(gpid));
         }
+        egui::popup_below_widget(ui, gpid, &gb, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+            ui.set_min_width(250.0);
+            let mut snap_on = app.settings.snap;
+            if kit::switch(ui, &mut snap_on, "Snap to grid", "Off: resize and place freely") {
+                app.settings.snap = snap_on;
+                app.save_settings();
+            }
+            ui.add_space(4.0);
+            let mut g = i32::from(app.layout().grid);
+            if kit::stepper(ui, "toolbar-grid", &mut g, 2, 96, |v| format!("{v} columns")) {
+                app.edit.checkpoint(&app.layouts[app.active], "grid");
+                app.layouts[app.active].grid = g as u8;
+                app.settings.snap = true;
+                app.save_settings();
+                app.layout_changed();
+            }
+            ui.add_space(6.0);
+            for row in [&[4u8, 8, 12, 16][..], &[24, 32, 48, 64][..]] {
+                ui.horizontal(|ui| {
+                    for &n in row {
+                        let tone = if app.settings.snap && app.layout().grid == n {
+                            kit::Tone::Primary
+                        } else {
+                            kit::Tone::Normal
+                        };
+                        if kit::button(ui, &n.to_string(), tone, false).clicked() {
+                            app.edit.checkpoint(&app.layouts[app.active], "grid");
+                            app.layouts[app.active].grid = n;
+                            app.settings.snap = true;
+                            app.save_settings();
+                            app.layout_changed();
+                        }
+                    }
+                });
+            }
+        });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let more = kit::button(ui, "☰", kit::Tone::Normal, false);
             let mp = ui.make_persistent_id("more-menu");
@@ -166,10 +207,6 @@ fn toolbar(app: &mut App, ui: &mut Ui, ctx: &egui::Context) {
             }
             egui::popup_below_widget(ui, mp, &more, egui::PopupCloseBehavior::CloseOnClick, |ui| {
                 ui.set_min_width(210.0);
-                if narrow && kit::button(ui, snap_label, kit::Tone::Quiet, true).clicked() {
-                    app.settings.snap = !app.settings.snap;
-                    app.save_settings();
-                }
                 for (label, to) in [("Layouts", Some(Screen::Layouts)), ("Settings", Some(Screen::Settings)), ("About", None)] {
                     if kit::button(ui, label, kit::Tone::Quiet, true).clicked() {
                         app.edit.selected = None;
@@ -192,9 +229,9 @@ const ADDERS: &[(&str, Maker)] = &[
         let cc = free_cc(l, 20);
         (Kind::Pad { mode: PadMode::Momentary, action: PadAction::Cc { channel: 1, cc, on: 127, off: 0 } }, NRect::new(0.0, 0.0, 0.2, (0.2 * a).min(0.45)), format!("CC {cc}"))
     }),
-    ("Fader", |l, _| {
+    ("Slider (Fader)", |l, _| {
         let cc = free_cc(l, 11);
-        (Kind::Fader { target: Continuous::Cc { channel: 1, cc, hires: false }, range: Range::new(0, 127), spring: Spring::Off }, NRect::new(0.0, 0.0, 0.1, 0.6), "Fader".into())
+        (Kind::Fader { target: Continuous::Cc { channel: 1, cc, hires: false }, range: Range::new(0, 127), spring: Spring::Off }, NRect::new(0.0, 0.0, 0.1, 0.6), "Slider".into())
     }),
     ("Knob", |l, a| {
         let cc = free_cc(l, 70);
@@ -209,8 +246,7 @@ const ADDERS: &[(&str, Maker)] = &[
             "XY".into(),
         )
     }),
-    ("Text", |_, _| (Kind::Text { size: TextSize::Medium, filled: true }, NRect::new(0.0, 0.0, 0.3, 0.12), "Text".into())),
-    ("Tilt", |l, a| {
+    ("IMU Tilt", |l, a| {
         let cc = free_cc(l, 11);
         (
             Kind::Tilt { axis: TiltAxis::Pitch, target: Continuous::Cc { channel: 1, cc, hires: false }, range: Range::new(0, 127), span_deg: 50.0 },
@@ -218,6 +254,7 @@ const ADDERS: &[(&str, Maker)] = &[
             "Tilt".into(),
         )
     }),
+    ("Text", |_, _| (Kind::Text { size: TextSize::Medium, filled: true }, NRect::new(0.0, 0.0, 0.3, 0.12), "Text".into())),
 ];
 
 /// The first CC from `from` up that nothing in the layout sends yet.
@@ -450,7 +487,7 @@ fn canvas(app: &mut App, ui: &mut Ui, ctx: &egui::Context, now: Instant) {
         let r = to_screen(canvas, &sel.rect);
         p.rect_stroke(r.expand(1.0), CornerRadius::same(6), kit::line(2.0, Color32::WHITE), StrokeKind::Outside);
         for c in corners(r) {
-            p.circle(c, 9.0, theme::CYAN, kit::line(2.0, theme::BG));
+            p.circle(c, 10.0, theme::CYAN, kit::line(2.0, theme::BG));
         }
         let tag = format!("{} · {}×{}", sel.kind.name(), (sel.rect.w / step.0).round(), (sel.rect.h / step.1).round());
         let at = pos2(r.left(), (r.top() - 8.0).max(canvas.top() + 12.0));
@@ -490,7 +527,7 @@ fn layout_inspector(app: &mut App, ui: &mut Ui) {
     }
     let mut g = i32::from(app.layout().grid);
     kit::row(ui, "Grid", |ui| {
-        if kit::stepper(ui, "grid", &mut g, 6, 48, |v| format!("{v} columns")) {
+        if kit::stepper(ui, "grid", &mut g, 2, 96, |v| format!("{v} columns")) {
             app.edit.checkpoint(&app.layouts[app.active], "grid");
             app.layouts[app.active].grid = g as u8;
             app.layout_changed();

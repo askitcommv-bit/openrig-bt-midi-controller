@@ -25,7 +25,9 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.ParcelUuid;
 import android.os.SystemClock;
+import android.util.Log;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -49,9 +51,12 @@ import java.util.UUID;
  * confirmed, {@code nativeSent} tells Rust to send what queued meanwhile.
  */
 public final class OpenRigBlePeripheral {
+    private static final String TAG = "OpenRigBle";
     static final UUID MIDI_SERVICE = UUID.fromString("03B80E5A-EDE8-4B33-A751-6CE34EC4C700");
     static final UUID MIDI_IO = UUID.fromString("7772E5DB-3868-4112-A1A9-F2669D106BF3");
     static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+    private static final UUID GAP_SERVICE = UUID.fromString("00001800-0000-1000-8000-00805f9b34fb");
+    private static final UUID GAP_DEVICE_NAME = UUID.fromString("00002a00-0000-1000-8000-00805f9b34fb");
 
     /** Bytes from a host (a BLE MIDI packet written to the characteristic). */
     static native void nativeReceived(byte[] packet, long nanos);
@@ -267,14 +272,17 @@ public final class OpenRigBlePeripheral {
                         BluetoothGattDescriptor.PERMISSION_READ | BluetoothGattDescriptor.PERMISSION_WRITE));
                 BluetoothGattService service = new BluetoothGattService(MIDI_SERVICE, BluetoothGattService.SERVICE_TYPE_PRIMARY);
                 service.addCharacteristic(io);
-                server.addService(service);
+                boolean adding = server.addService(service);
+                Log.i(TAG, "addService(MIDI_SERVICE) -> " + adding);
             }
         } catch (SecurityException e) {
             return fail("Bluetooth permission refused: " + e.getMessage());
         }
         error = "";
         OpenRigBleService.start(app);
-        handler().post(OpenRigBlePeripheral::advertise);
+        // onServiceAdded triggers advertise() as soon as MIDI_SERVICE is ready; fallback timer covers
+        // stacks that add synchronously or omit the callback when reopening.
+        handler().postDelayed(OpenRigBlePeripheral::advertise, 350);
         changed();
         return true;
     }
@@ -340,14 +348,15 @@ public final class OpenRigBlePeripheral {
         advertising = false;
     }
 
-    /** A connection takes the controller's advertising set on many phones: advertise again. */
-    private static void readvertise() {
+    /** Re-advertises only if advertising actually stopped (never tears down an active set, which rotates RPA MAC). */
+    private static void ensureAdvertising() {
         handler().postDelayed(() -> {
             synchronized (OpenRigBlePeripheral.class) {
-                stopAdvertising();
-                advertise();
+                if (wanted && !advertising && server != null) {
+                    advertise();
+                }
             }
-        }, 300);
+        }, 400);
     }
 
     private static final AdvertiseCallback advertiseCallback = new AdvertiseCallback() {
@@ -442,41 +451,136 @@ public final class OpenRigBlePeripheral {
 
     // --- GATT server callbacks ------------------------------------------------------------------
 
+    private static boolean looksLikeMac(String s) {
+        if (s == null || s.length() != 17) return false;
+        for (int i = 0; i < 17; i++) {
+            char c = s.charAt(i);
+            if (i % 3 == 2) {
+                if (c != ':') return false;
+            } else if (Character.digit(c, 16) < 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static String describe(BluetoothDevice d) {
         try {
             String n = d.getName();
-            return n != null && !n.isEmpty() ? n : d.getAddress();
-        } catch (SecurityException e) {
-            return d.getAddress();
+            if (n != null && !n.trim().isEmpty()) return n.trim();
+        } catch (SecurityException ignored) {
+        }
+        return d.getAddress();
+    }
+
+    private static void refreshNameFromDevice(Host h) {
+        if (looksLikeMac(h.name)) {
+            String n = describe(h.device);
+            if (!looksLikeMac(n)) h.name = n;
         }
     }
 
-    private static void askForShortInterval(Host h) {
-        if (!lowLatency || h.priority != null || app == null) return;
+    /**
+     * Opens a lightweight client link on the existing BLE connection to request a high-priority
+     * (7.5-15 ms) connection interval and read the host's GAP Device Name (0x2A00) when Android's
+     * BluetoothDevice.getName() is null (the usual case for unpaired BLE hosts).
+     */
+    private static void attachClientHelper(Host h) {
+        if (h.priority != null || app == null) return;
+        final String key = h.device.getAddress();
         try {
-            // The server side has no API for it; a client link on the same connection does.
             h.priority = h.device.connectGatt(app, false, new BluetoothGattCallback() {
                 @Override
                 public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
                     if (newState == BluetoothProfile.STATE_CONNECTED) {
                         try {
-                            gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH);
+                            if (lowLatency) {
+                                gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH);
+                            }
+                            boolean needName;
+                            synchronized (OpenRigBlePeripheral.class) {
+                                Host cur = hosts.get(key);
+                                needName = cur != null && looksLikeMac(cur.name);
+                            }
+                            if (needName) {
+                                gatt.discoverServices();
+                            }
                         } catch (SecurityException ignored) {
                         }
                     }
+                }
+
+                @Override
+                public void onServicesDiscovered(BluetoothGatt gatt, int status) {
+                    if (status != BluetoothGatt.GATT_SUCCESS) return;
+                    try {
+                        BluetoothGattService gap = gatt.getService(GAP_SERVICE);
+                        if (gap == null) return;
+                        BluetoothGattCharacteristic ch = gap.getCharacteristic(GAP_DEVICE_NAME);
+                        if (ch != null) {
+                            gatt.readCharacteristic(ch);
+                        }
+                    } catch (SecurityException ignored) {
+                    }
+                }
+
+                @Override
+                public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic c, byte[] value, int status) {
+                    applyGapName(key, status, value);
+                }
+
+                @Override
+                @SuppressWarnings("deprecation")
+                public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic c, int status) {
+                    applyGapName(key, status, c != null ? c.getValue() : null);
                 }
             }, BluetoothDevice.TRANSPORT_LE);
         } catch (SecurityException ignored) {
         }
     }
 
+    private static void applyGapName(String key, int status, byte[] value) {
+        if (status != BluetoothGatt.GATT_SUCCESS || value == null || value.length == 0) return;
+        String resolved = new String(value, StandardCharsets.UTF_8).replace('\0', ' ').trim();
+        if (resolved.isEmpty()) return;
+        boolean updated = false;
+        synchronized (OpenRigBlePeripheral.class) {
+            Host h = hosts.get(key);
+            if (h != null && !resolved.equals(h.name)) {
+                h.name = resolved;
+                updated = true;
+            }
+        }
+        if (updated) {
+            Log.i(TAG, "Resolved GAP name for " + key + " -> " + resolved);
+            changed();
+        }
+    }
+
     private static final BluetoothGattServerCallback gattCallback = new BluetoothGattServerCallback() {
         @Override
+        public void onServiceAdded(int status, BluetoothGattService service) {
+            Log.i(TAG, "onServiceAdded status=" + status + " uuid=" + (service != null ? service.getUuid() : "null"));
+            if (status == BluetoothGatt.GATT_SUCCESS && service != null && MIDI_SERVICE.equals(service.getUuid())) {
+                handler().post(OpenRigBlePeripheral::advertise);
+            }
+        }
+
+        @Override
         public void onConnectionStateChange(BluetoothDevice device, int st, int newState) {
+            Log.i(TAG, "onConnectionStateChange dev=" + device.getAddress() + " status=" + st + " newState=" + newState);
+            Host connectedHost = null;
             synchronized (OpenRigBlePeripheral.class) {
                 String key = device.getAddress();
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
-                    if (!hosts.containsKey(key)) hosts.put(key, new Host(device, describe(device)));
+                    Host h = hosts.get(key);
+                    if (h == null) {
+                        h = new Host(device, describe(device));
+                        hosts.put(key, h);
+                    } else {
+                        refreshNameFromDevice(h);
+                    }
+                    connectedHost = h;
                 } else {
                     Host h = hosts.remove(key);
                     if (h != null && h.priority != null) {
@@ -486,9 +590,15 @@ public final class OpenRigBlePeripheral {
                         }
                     }
                     unconfirmed = 0;
+                    // On disconnect, advertising may have stopped on single-set controllers.
+                    advertising = false;
                 }
             }
-            readvertise();
+            if (connectedHost != null) {
+                attachClientHelper(connectedHost);
+            } else {
+                ensureAdvertising();
+            }
             changed();
             try {
                 nativeSent();
@@ -498,9 +608,13 @@ public final class OpenRigBlePeripheral {
 
         @Override
         public void onMtuChanged(BluetoothDevice device, int mtu) {
+            Log.i(TAG, "onMtuChanged dev=" + device.getAddress() + " mtu=" + mtu);
             synchronized (OpenRigBlePeripheral.class) {
                 Host h = hosts.get(device.getAddress());
-                if (h != null) h.mtu = mtu;
+                if (h != null) {
+                    h.mtu = mtu;
+                    refreshNameFromDevice(h);
+                }
             }
             changed();
         }
@@ -512,6 +626,7 @@ public final class OpenRigBlePeripheral {
 
         @Override
         public void onCharacteristicReadRequest(BluetoothDevice device, int requestId, int offset, BluetoothGattCharacteristic c) {
+            Log.i(TAG, "onCharacteristicReadRequest dev=" + device.getAddress());
             // The spec: reading the MIDI characteristic returns no payload.
             try {
                 server.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, new byte[0]);
@@ -552,24 +667,29 @@ public final class OpenRigBlePeripheral {
         @Override
         public void onDescriptorWriteRequest(BluetoothDevice device, int requestId, BluetoothGattDescriptor d,
                 boolean preparedWrite, boolean responseNeeded, int offset, byte[] value) {
+            boolean on = value != null && value.length >= 1 && (value[0] & 0x01) != 0;
+            Log.i(TAG, "onDescriptorWriteRequest dev=" + device.getAddress() + " uuid=" + (d != null ? d.getUuid() : "null") + " notify=" + on);
             Host subscribedNow = null;
             synchronized (OpenRigBlePeripheral.class) {
                 Host h = hosts.get(device.getAddress());
                 if (h == null) {
                     h = new Host(device, describe(device));
                     hosts.put(device.getAddress(), h);
+                } else {
+                    refreshNameFromDevice(h);
                 }
-                if (CCCD.equals(d.getUuid()) && value != null && value.length >= 1) {
-                    boolean on = (value[0] & 0x01) != 0;
+                if (d != null && CCCD.equals(d.getUuid()) && value != null && value.length >= 1) {
                     if (on && !h.subscribed) subscribedNow = h;
                     h.subscribed = on;
                 }
             }
             try {
-                if (responseNeeded) server.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null);
+                if (responseNeeded) {
+                    server.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value);
+                }
             } catch (Exception ignored) {
             }
-            if (subscribedNow != null) askForShortInterval(subscribedNow);
+            if (subscribedNow != null) attachClientHelper(subscribedNow);
             changed();
         }
     };
