@@ -276,10 +276,10 @@ fn user_agent() -> String {
 
 #[cfg(target_os = "android")]
 fn fetch_wall(url: &str) -> Result<Wall, String> {
-    let req = crate::platform::http::HttpRequest::new(url)
+    let mut req = crate::platform::http::HttpRequest::new(url)
         .header("Accept", "application/json")
-        .user_agent(user_agent())
-        .max_bytes(MAX_BYTES);
+        .user_agent(user_agent());
+    req.max_bytes = MAX_BYTES;
     let resp = crate::platform::http::http_get(&req)?;
     if resp.status != 200 {
         return Err(format!("HTTP {}", resp.status));
