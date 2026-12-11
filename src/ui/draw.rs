@@ -4,7 +4,7 @@
 use super::kit::{self, mix, rgb, text_on};
 use crate::engine::CtlState;
 use crate::midi;
-use crate::model::{Control, Kind, PadAction, PadMode, TextSize, TiltAxis};
+use crate::model::{Control, Kind, PadAction, PadMode, PageTarget, TextSize, TiltAxis};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Shape, StrokeKind};
 use crate::theme;
 use std::f32::consts::PI;
@@ -17,6 +17,8 @@ pub struct Opts {
     pub now: Instant,
     /// A small preview (layout cards): no captions, thinner strokes.
     pub mini: bool,
+    /// Currently visible page index (lights direct Page { index } buttons).
+    pub current_page: usize,
 }
 
 fn radius(r: Rect) -> CornerRadius {
@@ -60,7 +62,9 @@ pub fn control(p: &Painter, r: Rect, c: &Control, st: &CtlState, o: Opts) {
 
 #[allow(clippy::too_many_arguments)]
 fn pad(p: &Painter, r: Rect, c: &Control, color: Color32, mode: PadMode, action: &PadAction, st: &CtlState, o: Opts) {
-    let lit = st.on || st.held > 0;
+    let active_page = !o.mini
+        && matches!(action, PadAction::Page { target: PageTarget::Page { index } } if *index == o.current_page);
+    let lit = st.on || st.held > 0 || active_page;
     let cr = radius(r);
     let fill = if lit { mix(color, Color32::BLACK, 0.08) } else { mix(theme::CARD, color, 0.14) };
     let stroke = if lit { color } else { mix(theme::LINE, color, 0.55) };
@@ -266,7 +270,7 @@ fn tilt(p: &Painter, r: Rect, c: &Control, color: Color32, axis: TiltAxis, st: &
 /// A layout page drawn small, for the layout list.
 pub fn preview(p: &Painter, area: Rect, controls: &[Control], now: Instant) {
     p.rect_filled(area, CornerRadius::same(8), theme::BG);
-    let o = Opts { show_midi: false, now, mini: true };
+    let o = Opts { show_midi: false, now, mini: true, current_page: 0 };
     for c in controls {
         let r = Rect::from_min_size(pos2(area.left() + c.rect.x * area.width(), area.top() + c.rect.y * area.height()), vec2(c.rect.w * area.width(), c.rect.h * area.height()));
         control(p, r.shrink(0.5), c, &CtlState::default(), o);

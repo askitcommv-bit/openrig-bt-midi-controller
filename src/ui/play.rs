@@ -24,11 +24,23 @@ pub fn canvas_rect(safe: Rect) -> Rect {
 #[derive(Default)]
 pub struct PlayState {
     hold: Option<(TouchKey, Instant)>,
+    /// Optional horizontal page swipe started on empty canvas space, Text, or the top bar.
+    swipe: Option<(TouchKey, Pos2)>,
     /// Touches the bar or a card took (not the engine's).
     captured: HashSet<TouchKey>,
     mouse_down: bool,
     card_rect: Option<Rect>,
     show_howto: bool,
+}
+
+/// Returns `-1` (previous page, swipe right) or `+1` (next page, swipe left) once a horizontal
+/// drag passes the swipe threshold cleanly.
+pub fn swipe_direction(dx: f32, dy: f32) -> Option<isize> {
+    if dx.abs() >= 64.0 && dx.abs() > dy.abs() * 1.4 {
+        Some(if dx < 0.0 { 1 } else { -1 })
+    } else {
+        None
+    }
 }
 
 impl PlayState {
@@ -93,18 +105,51 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: Instant) {
                 } else if let Some((_, p)) = tabs.iter().find(|(r, _)| r.contains(pos)) {
                     app.set_page(*p);
                     app.play.captured.insert(key);
-                } else if app.play.card_rect.is_some_and(|r| r.contains(pos)) || bar.contains(pos) {
+                } else if app.play.card_rect.is_some_and(|r| r.contains(pos)) {
                     app.play.captured.insert(key);
+                } else if bar.contains(pos) {
+                    app.play.captured.insert(key);
+                    if app.settings.swipe_pages && app.layout().pages.len() > 1 {
+                        app.play.swipe = Some((key, pos));
+                    }
                 } else {
                     let (x, y) = norm(pos);
-                    let outs = app.engine.begin(&app.layouts[app.active], app.page, key, x, y, geo, now);
-                    app.run(outs);
+                    let can_swipe = app.settings.swipe_pages && app.layout().pages.len() > 1;
+                    let on_empty_or_text = app
+                        .layout()
+                        .pages
+                        .get(app.page)
+                        .is_none_or(|p| {
+                            !p.controls
+                                .iter()
+                                .any(|c| c.rect.contains(x, y) && !matches!(c.kind, crate::model::Kind::Text { .. }))
+                        });
+                    if can_swipe && on_empty_or_text {
+                        app.play.captured.insert(key);
+                        app.play.swipe = Some((key, pos));
+                    } else {
+                        let outs = app.engine.begin(&app.layouts[app.active], app.page, key, x, y, geo, now);
+                        app.run(outs);
+                    }
                 }
             }
             Phase::Move => {
                 if app.play.captured.contains(&key) {
                     if app.play.hold.is_some_and(|(k, _)| k == key) && !edit_btn.expand(16.0).contains(pos) {
                         app.play.hold = None;
+                    }
+                    if let Some((sk, start)) = app.play.swipe {
+                        if sk == key {
+                            if let Some(dir) = swipe_direction(pos.x - start.x, pos.y - start.y) {
+                                app.play.swipe = None;
+                                let n = app.layout().pages.len().max(1);
+                                let next = if dir > 0 { (app.page + 1) % n } else { (app.page + n - 1) % n };
+                                app.set_page(next);
+                                if app.settings.haptics {
+                                    crate::platform::haptic(crate::platform::Haptic::Tick);
+                                }
+                            }
+                        }
                     }
                 } else {
                     let (x, y) = norm(pos);
@@ -114,6 +159,9 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: Instant) {
             }
             Phase::End => {
                 if app.play.captured.remove(&key) {
+                    if app.play.swipe.is_some_and(|(k, _)| k == key) {
+                        app.play.swipe = None;
+                    }
                     if app.play.hold.is_some_and(|(k, _)| k == key) {
                         app.play.hold = None;
                         if app.settings.lock_edit_button {
@@ -138,7 +186,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: Instant) {
     egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG)).show(ctx, |ui| {
         let p = ui.painter().clone();
         let layout = &app.layouts[app.active];
-        let opts = draw::Opts { show_midi: app.settings.show_midi, now, mini: false };
+        let opts = draw::Opts { show_midi: app.settings.show_midi, now, mini: false, current_page: app.page };
         if let Some(page) = layout.pages.get(app.page) {
             for c in &page.controls {
                 let r = Rect::from_min_size(pos2(canvas.left() + c.rect.x * canvas.width(), canvas.top() + c.rect.y * canvas.height()), vec2(c.rect.w * canvas.width(), c.rect.h * canvas.height()));
@@ -276,6 +324,7 @@ fn bar_ui(app: &mut App, ui: &mut egui::Ui, bar: Rect, heart_btn: Rect, edit_btn
 
 fn enter_edit(app: &mut App, ctx: &egui::Context, now: Instant) {
     app.play.hold = None;
+    app.play.swipe = None;
     app.play.captured.clear();
     let outs = app.engine.release_all(&app.layouts[app.active], now);
     app.run(outs);
@@ -428,3 +477,16 @@ const HOWTO: &[(&str, &str)] = &[
     ("Linux", "bluetoothctl: scan on, pair and connect to it; BlueZ's MIDI plugin adds it as an ALSA MIDI port."),
     ("Hardware BLE MIDI (WIDI, etc.)", "Pair or scan from your BLE MIDI central adapter; this app advertises the standard BLE-MIDI 1.0 service."),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swipe_direction_requires_horizontal_travel() {
+        assert_eq!(swipe_direction(-80.0, 10.0), Some(1));
+        assert_eq!(swipe_direction(80.0, -12.0), Some(-1));
+        assert_eq!(swipe_direction(-40.0, 0.0), None);
+        assert_eq!(swipe_direction(70.0, 60.0), None);
+    }
+}

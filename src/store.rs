@@ -29,6 +29,8 @@ pub struct Settings {
     pub snap: bool,
     /// Require holding the Edit button for 1 second in Play mode (stage lock).
     pub lock_edit_button: bool,
+    /// Swipe left or right across empty space or the top bar to switch pages.
+    pub swipe_pages: bool,
     /// The "how to connect" card was put away.
     pub connect_help_hidden: bool,
 }
@@ -44,6 +46,7 @@ impl Default for Settings {
             latency_readout: false,
             snap: true,
             lock_edit_button: false,
+            swipe_pages: true,
             connect_help_hidden: false,
         }
     }

@@ -254,6 +254,11 @@ const ADDERS: &[(&str, Maker)] = &[
             "Tilt".into(),
         )
     }),
+    ("Page button", |_, _| (
+        Kind::Pad { mode: PadMode::Momentary, action: PadAction::Page { target: PageTarget::Next } },
+        NRect::new(0.0, 0.0, 0.22, 0.14),
+        "Next →".into(),
+    )),
     ("Text", |_, _| (Kind::Text { size: TextSize::Medium, filled: true }, NRect::new(0.0, 0.0, 0.3, 0.12), "Text".into())),
 ];
 
@@ -475,7 +480,7 @@ fn canvas(app: &mut App, ui: &mut Ui, ctx: &egui::Context, now: Instant) {
     }
 
     let layout = &app.layouts[app.active];
-    let opts = draw::Opts { show_midi: app.settings.show_midi, now, mini: false };
+    let opts = draw::Opts { show_midi: app.settings.show_midi, now, mini: false, current_page: app.page };
     for c in &layout.pages[page_i].controls {
         let r = to_screen(canvas, &c.rect);
         draw::control(&p, r.shrink(2.0), c, &app.engine.state(c.id), opts);
@@ -538,6 +543,13 @@ fn layout_inspector(app: &mut App, ui: &mut Ui) {
     let shown = if pname.is_empty() { format!("Page {} (no name)", app.page + 1) } else { pname.clone() };
     if kit::button(ui, &format!("✏ {shown}"), kit::Tone::Normal, true).clicked() {
         app.ask(Ask::PageName(app.page), "Page name", &pname, "e.g. Verse, Solo");
+    }
+    if kit::button(ui, "+ Add page", kit::Tone::Normal, true).clicked() {
+        app.edit.checkpoint(&app.layouts[app.active], "page");
+        app.layouts[app.active].pages.push(Page { name: String::new(), controls: Vec::new() });
+        app.page = app.layouts[app.active].pages.len() - 1;
+        app.edit.selected = None;
+        app.layout_changed();
     }
     ui.add_space(8.0);
     ui.label(egui::RichText::new("Tap a control to set it up. Drag it to move it; drag its corners to resize. + Add puts a new one in the first free spot. Pages: the Page menu above.").color(theme::MUTED));
