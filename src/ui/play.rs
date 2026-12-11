@@ -195,7 +195,24 @@ fn bar_ui(app: &mut App, ui: &mut egui::Ui, bar: Rect, edit_btn: Rect, tabs: &[(
     p.circle_filled(left, 6.0, dot);
     let max_w = tabs.first().map_or(edit_btn.left() - left.x - 160.0, |(r, _)| r.left() - left.x - 24.0).max(60.0);
     let g = kit::fit_text(p, &text, 15.0, 11.0, max_w, theme::TEXT);
+    let text_w = g.size().x;
     p.galley(pos2(left.x + 14.0, bar.center().y - g.size().y / 2.0), g, theme::TEXT);
+    let status_rect = Rect::from_min_max(
+        pos2(bar.left() + MARGIN, bar.top()),
+        pos2((left.x + 14.0 + text_w + 12.0).min(edit_btn.left() - 8.0), bar.bottom()),
+    );
+    let status_resp = ui.interact(status_rect, ui.id().with("status-tap"), Sense::click());
+    if status_resp.clicked() {
+        if app.link.state().connected() {
+            app.screen = Screen::Settings;
+        } else {
+            app.settings.connect_help_hidden = !app.settings.connect_help_hidden;
+            if app.settings.connect_help_hidden {
+                app.play.show_howto = false;
+            }
+            app.save_settings();
+        }
+    }
 
     for (r, i) in tabs {
         let on = *i == app.page;
@@ -237,27 +254,63 @@ pub fn pencil(p: &egui::Painter, c: Pos2, s: f32, color: Color32) {
     p.line_segment([b - d * (w * 0.9) + n * w, b - d * (w * 0.9) - n * w], kit::line(1.6, color));
 }
 
+/// Whether the connect help overlay is currently shown over Play.
+pub fn card_visible(app: &App) -> bool {
+    let state = app.link.state();
+    !state.connected()
+        && (!app.settings.connect_help_hidden || matches!(state, State::NeedsPermission | State::BluetoothOff))
+}
+
+/// Closes the connect overlay (or collapses its steps when a required prompt is up). Returns true if handled.
+pub fn dismiss_card(app: &mut App) -> bool {
+    if !card_visible(app) {
+        return false;
+    }
+    if matches!(app.link.state(), State::NeedsPermission | State::BluetoothOff) {
+        if app.play.show_howto {
+            app.play.show_howto = false;
+            return true;
+        }
+        return false;
+    }
+    app.play.show_howto = false;
+    app.settings.connect_help_hidden = true;
+    app.save_settings();
+    true
+}
+
 /// While no host listens: what to do, and how each kind of host connects.
 fn connect_card(app: &mut App, ctx: &egui::Context, canvas: Rect) {
-    let state = app.link.state().clone();
-    if state.connected() || app.settings.connect_help_hidden && !matches!(state, State::NeedsPermission | State::BluetoothOff) {
+    if !card_visible(app) {
         app.play.card_rect = None;
         return;
     }
-    let w = (canvas.width() * 0.9).min(520.0);
+    let state = app.link.state().clone();
+    let pad = 8.0;
+    let bounds = canvas.shrink(pad);
+    let w = bounds.width().clamp(260.0, 520.0);
+    let max_h = bounds.height().max(140.0);
+    let top = if app.play.show_howto {
+        bounds.top()
+    } else {
+        bounds.top() + (bounds.height() * 0.08).min(36.0)
+    };
     let resp = egui::Area::new(egui::Id::new("connect-card"))
-        .fixed_pos(pos2(canvas.center().x - w / 2.0, canvas.top() + (canvas.height() * 0.08).min(40.0)))
+        .fixed_pos(pos2(bounds.center().x - w / 2.0, top))
+        .constrain_to(bounds)
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             ui.set_width(w);
+            ui.set_max_height(max_h);
             egui::Frame::new()
                 .fill(theme::PANEL)
                 .stroke(kit::line(1.0, theme::LINE))
                 .corner_radius(CornerRadius::same(16))
-                .inner_margin(egui::Margin::same(18))
+                .inner_margin(egui::Margin::same(16))
                 .shadow(egui::epaint::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(140) })
                 .show(ui, |ui| {
-                    ui.set_width(w - 36.0);
+                    ui.set_width((w - 32.0).max(200.0));
+                    let start_y = ui.cursor().top();
                     let name = app.link.device_name();
                     let (title, body) = match &state {
                         State::NeedsPermission => ("Allow Nearby devices", "OpenRig BT Midi needs Android's Nearby devices permission to act as a Bluetooth MIDI controller. It is never used for location.".to_string()),
@@ -265,7 +318,7 @@ fn connect_card(app: &mut App, ctx: &egui::Context, canvas: Rect) {
                         State::NoBluetooth | State::CantAdvertise => ("This device can't be a Bluetooth controller", "It has no Bluetooth LE peripheral mode. Most phones and tablets since 2017 have it.".to_string()),
                         State::Desktop => ("Desktop preview", "This window shows the app's screens for designing layouts. Bluetooth runs on the phone or tablet.".to_string()),
                         State::Failed(e) => ("Bluetooth stopped", e.clone()),
-                        _ => ("Connect from your host", format!("This controller is visible as “{}”. Connect to it from the host's Bluetooth MIDI settings.", if name.is_empty() { "this phone" } else { &name })),
+                        _ => ("Connect from your host", format!("This controller is visible as \"{}\". Connect to it from the host's Bluetooth MIDI settings.", if name.is_empty() { "this phone" } else { &name })),
                     };
                     ui.label(egui::RichText::new(title).size(20.0).strong());
                     ui.label(egui::RichText::new(body).color(theme::MUTED));
@@ -294,16 +347,29 @@ fn connect_card(app: &mut App, ctx: &egui::Context, canvas: Rect) {
                             app.play.show_howto = !app.play.show_howto;
                         }
                         if kit::button(ui, "Hide", kit::Tone::Quiet, false).clicked() {
+                            app.play.show_howto = false;
                             app.settings.connect_help_hidden = true;
                             app.save_settings();
                         }
                     });
                     if app.play.show_howto {
                         ui.add_space(6.0);
-                        for (host, steps) in HOWTO {
-                            ui.label(egui::RichText::new(*host).strong());
-                            ui.label(egui::RichText::new(*steps).color(theme::MUTED).size(14.0));
-                        }
+                        let used = (ui.cursor().top() - start_y).max(0.0);
+                        let steps_max_h = (max_h - 32.0 - used - 4.0).max(60.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt("connect-howto")
+                            .max_height(steps_max_h)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                for (i, (host, steps)) in HOWTO.iter().enumerate() {
+                                    if i > 0 {
+                                        ui.add_space(4.0);
+                                    }
+                                    ui.label(egui::RichText::new(*host).strong());
+                                    ui.label(egui::RichText::new(*steps).color(theme::MUTED).size(14.0));
+                                }
+                            });
                     }
                 });
         });
@@ -316,4 +382,5 @@ const HOWTO: &[(&str, &str)] = &[
     ("iPhone / iPad", "In the music app's Bluetooth MIDI page (e.g. GarageBand: Settings > Advanced > Bluetooth MIDI Devices), tap this device."),
     ("Windows", "Settings > Bluetooth & devices > Add device > Bluetooth: pick this device. Apps on Windows' newer MIDI (Windows MIDI Services) see it as a port; older apps need a bridge such as MIDIberry."),
     ("Linux", "bluetoothctl: scan on, pair and connect to it; BlueZ's MIDI plugin adds it as an ALSA MIDI port."),
+    ("Hardware BLE MIDI (WIDI, etc.)", "Pair or scan from your BLE MIDI central adapter; this app advertises the standard BLE-MIDI 1.0 service."),
 ];

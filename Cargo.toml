@@ -52,3 +52,7 @@ opt-level = "s"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[patch.crates-io]
+# Fixes mediump (fp16) UV quantization in GLES shaders that corrupts font rendering on ARM Mali GPUs.
+egui_glow = { path = "patches/egui_glow" }

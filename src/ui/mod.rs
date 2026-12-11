@@ -127,7 +127,11 @@ impl eframe::App for App {
                 self.updater.open = false;
             } else if self.about_open {
                 self.about_open = false;
-            } else if self.screen != Screen::Play || self.inline_ask.is_some() || self.confirm_delete.is_some() {
+            } else if self.inline_ask.is_some() || self.confirm_delete.is_some() {
+                self.back();
+            } else if self.screen == Screen::Play && play::dismiss_card(self) {
+                // Connect overlay dismissed.
+            } else if self.screen != Screen::Play {
                 self.back();
             } else {
                 crate::platform::android::back::to_background();
@@ -522,7 +526,10 @@ impl App {
             return;
         }
         self.screen = match self.screen {
-            Screen::Play => Screen::Play,
+            Screen::Play => {
+                play::dismiss_card(self);
+                Screen::Play
+            }
             Screen::Edit => {
                 if self.edit.selected.is_some() {
                     self.edit.selected = None;
