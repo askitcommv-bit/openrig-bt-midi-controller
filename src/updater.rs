@@ -3,7 +3,7 @@
 //! Mirrors OpenRig's Android updater flow:
 //! 1. Checks `askitcommv-bit/openrig-bt-midi-controller`'s `/releases/latest` at start and every
 //!    24 hours when returning to the foreground.
-//! 2. Picks the highest `OpenRig-BT-MIDI-Controller-v<MAJOR.MINOR.PATCH>-android.<N>.apk` build
+//! 2. Picks `OpenRig-BT-MIDI-Controller-v<MAJOR.MINOR.PATCH>.apk` (or legacy `-android.<N>.apk`)
 //!    with a matching `.sha256` sidecar.
 //! 3. Downloads to `<cache>/updates/`, verifies SHA-256, package ID, higher `versionCode`, and
 //!    matching signing certificate, and caches `verified.json` so restarts (e.g. Android 11 after
@@ -60,7 +60,11 @@ impl AndroidVersion {
 
     pub fn label(&self) -> String {
         let (maj, min, pat) = self.version;
-        format!("v{maj}.{min}.{pat}-android.{}", self.build)
+        if self.build == 0 {
+            format!("v{maj}.{min}.{pat}")
+        } else {
+            format!("v{maj}.{min}.{pat}-android.{}", self.build)
+        }
     }
 }
 
@@ -79,9 +83,13 @@ pub fn parse_semver(tag: &str) -> Option<(u32, u32, u32)> {
 
 pub fn apk_build(name: &str, version: (u32, u32, u32)) -> Option<u32> {
     let (maj, min, pat) = version;
-    let expected = format!("{APK_PREFIX}{maj}.{min}.{pat}-android.").to_ascii_lowercase();
     let low = name.to_ascii_lowercase();
-    let digits = low.strip_prefix(&expected)?.strip_suffix(".apk")?;
+    let plain = format!("{APK_PREFIX}{maj}.{min}.{pat}.apk").to_ascii_lowercase();
+    if low == plain {
+        return Some(0);
+    }
+    let legacy = format!("{APK_PREFIX}{maj}.{min}.{pat}-android.").to_ascii_lowercase();
+    let digits = low.strip_prefix(&legacy)?.strip_suffix(".apk")?;
     if digits.is_empty() || digits.len() > 3 || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -396,7 +404,7 @@ impl Updater {
     }
 
     /// Drains Android installer events and resume notifications. Returns an optional startup/update
-    /// toast notice (e.g. `"Updated to v0.1.0-android.6"`).
+    /// toast notice (e.g. `"Updated to v0.1.1"`).
     pub fn poll(&mut self) -> Option<String> {
         #[cfg(not(target_os = "android"))]
         {
@@ -845,38 +853,44 @@ mod tests {
 
     #[test]
     fn parses_apk_build_and_semver() {
-        assert_eq!(parse_semver("v0.1.0"), Some((0, 1, 0)));
+        assert_eq!(parse_semver("v0.1.1"), Some((0, 1, 1)));
         assert_eq!(parse_semver("0.2.3-android.4"), Some((0, 2, 3)));
+        assert_eq!(apk_build("OpenRig-BT-MIDI-Controller-v0.1.1.apk", (0, 1, 1)), Some(0));
         assert_eq!(apk_build("OpenRig-BT-MIDI-Controller-v0.1.0-android.11.apk", (0, 1, 0)), Some(11));
-        assert_eq!(apk_build("OpenRig-BT-MIDI-Controller-v0.2.0-android.1.apk", (0, 1, 0)), None);
-        let v = AndroidVersion { version: (1, 2, 3), build: 45 };
-        assert_eq!(AndroidVersion::from_version_code(v.version_code()), Some(v));
+        assert_eq!(apk_build("OpenRig-BT-MIDI-Controller-v0.2.0.apk", (0, 1, 0)), None);
+        let plain = AndroidVersion { version: (0, 1, 1), build: 0 };
+        assert_eq!(plain.label(), "v0.1.1");
+        assert_eq!(AndroidVersion::from_version_code(plain.version_code()), Some(plain));
+        let legacy = AndroidVersion { version: (1, 2, 3), build: 45 };
+        assert_eq!(legacy.label(), "v1.2.3-android.45");
+        assert_eq!(AndroidVersion::from_version_code(legacy.version_code()), Some(legacy));
         assert_eq!(
             parse_sha256_file(
-                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  OpenRig-BT-MIDI-Controller-v0.1.0-android.5.apk",
-                "OpenRig-BT-MIDI-Controller-v0.1.0-android.5.apk"
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  OpenRig-BT-MIDI-Controller-v0.1.1.apk",
+                "OpenRig-BT-MIDI-Controller-v0.1.1.apk"
             ),
             Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into())
         );
     }
 
     #[test]
-    fn picks_newest_android_build() {
+    fn picks_clean_apk_and_upgrades_from_legacy_build() {
         let rel = GhRelease {
-            tag_name: "v0.1.0".into(),
+            tag_name: "v0.1.1".into(),
             body: Some("Notes".into()),
-            html_url: "https://github.com/askitcommv-bit/openrig-bt-midi-controller/releases/tag/v0.1.0".into(),
+            html_url: "https://github.com/askitcommv-bit/openrig-bt-midi-controller/releases/tag/v0.1.1".into(),
             assets: vec![
-                GhAsset { name: "OpenRig-BT-MIDI-Controller-v0.1.0-android.9.apk".into(), browser_download_url: "u9".into(), size: 10 },
-                GhAsset { name: "OpenRig-BT-MIDI-Controller-v0.1.0-android.12.apk".into(), browser_download_url: "u12".into(), size: 12 },
-                GhAsset { name: "OpenRig-BT-MIDI-Controller-v0.1.0-android.12.apk.sha256".into(), browser_download_url: "s12".into(), size: 64 },
+                GhAsset { name: "OpenRig-BT-MIDI-Controller-v0.1.1.apk".into(), browser_download_url: "u1".into(), size: 12 },
+                GhAsset { name: "OpenRig-BT-MIDI-Controller-v0.1.1.apk.sha256".into(), browser_download_url: "s1".into(), size: 64 },
             ],
         };
-        let installed = AndroidVersion { version: (0, 1, 0), build: 11 };
+        let installed = AndroidVersion { version: (0, 1, 0), build: 10 };
         match pick_release(rel, installed).unwrap() {
             Status::Available(info) => {
-                assert_eq!(info.build, 12);
-                assert_eq!(info.sha256_url.as_deref(), Some("s12"));
+                assert_eq!(info.version, (0, 1, 1));
+                assert_eq!(info.build, 0);
+                assert_eq!(info.window_label(), "v0.1.1");
+                assert_eq!(info.sha256_url.as_deref(), Some("s1"));
             }
             other => panic!("expected Available, got {other:?}"),
         }

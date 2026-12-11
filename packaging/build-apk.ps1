@@ -6,7 +6,7 @@
 # Steps: cargo-ndk (release, path remapping, 16 KB pages, stripped) -> javac --release 11 -> d8 ->
 # aapt2 compile/link -> add classes.dex and uncompressed native libs with fixed timestamps ->
 # zipalign -P 16 -> apksigner -> strings scan of .so and .dex for local paths ->
-# dist\OpenRig-BT-Midi-v<ver>-android.<N>.apk + .sha256 + builds.tsv.
+# dist\OpenRig-BT-MIDI-Controller-v<ver>.apk + .sha256 + builds.tsv.
 #
 # Signing: release key from OPENRIG_ANDROID_KEYSTORE / OPENRIG_ANDROID_KEYSTORE_PASS /
 # OPENRIG_ANDROID_KEY_ALIAS / OPENRIG_ANDROID_KEY_PASS, else from git-ignored
@@ -142,29 +142,30 @@ if ($key) {
     Write-Host "No release key: signing with SDK debug key (development build, installable via adb)"
 }
 
-# --- Version and build number -------------------------------------------------------------------
+# --- Version ------------------------------------------------------------------------------------
 $cargoToml = Join-Path $root "Cargo.toml"
 $version = (Select-String -Path $cargoToml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches.Groups[1].Value
 if (-not $version) { throw "No version in $cargoToml" }
 $dist = Join-Path $root "dist"
 New-Item -ItemType Directory -Force $dist | Out-Null
 $ledger = Join-Path $dist "builds.tsv"
-$builds = @()
-if (Test-Path $ledger) {
-    $builds = @(Get-Content $ledger | Where-Object { $_ -match '^\d+\t' } | ForEach-Object {
-        $f = $_ -split "`t"
-        [pscustomobject]@{ N = [int]$f[0]; Name = $f[1]; File = $f[2] }
-    })
-}
-$build = 1 + (@($builds | Where-Object { $_.Name -like "$version-*" } | ForEach-Object { $_.N }) + @(0) | Measure-Object -Maximum).Maximum
+$build = 0
 if ($version -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$') { throw "Version $version is not MAJOR.MINOR.PATCH[-prerelease]" }
 $major, $minor, $patch, $prerelease = [int]$Matches[1], [int]$Matches[2], [int]$Matches[3], $Matches[4]
-if ($minor -gt 99 -or $patch -gt 99 -or $build -gt 999) { throw "versionCode supports MINOR/PATCH <= 99 and <= 999 builds per version" }
+if ($minor -gt 99 -or $patch -gt 99) { throw "versionCode supports MINOR/PATCH <= 99 ($version)" }
 $baseCode = $major * 10000000 + $minor * 100000 + $patch * 1000
-$versionCode = if ($prerelease) { $baseCode - 1000 + $build } else { $baseCode + $build }
-$versionName = "$version-android.$build"
+if ($prerelease) {
+    if ($prerelease -match '^t(\d+)$' -and [int]$Matches[1] -lt 100) {
+        $versionCode = $baseCode - 1000 + ([int]$Matches[1] * 10)
+    } else {
+        $versionCode = $baseCode - 1
+    }
+} else {
+    $versionCode = $baseCode
+}
+$versionName = $version
 $out = Join-Path $dist "$($cfg.DistName)-v$versionName.apk"
-if (Test-Path $out) { throw "Refusing to overwrite existing $out" }
+if (Test-Path $out) { throw "Refusing to overwrite existing $out (bump version in $cargoToml first)" }
 
 $commit = ""
 try { $commit = (git -C $root rev-parse --short=10 HEAD 2>$null) } catch { }

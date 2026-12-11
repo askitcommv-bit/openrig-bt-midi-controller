@@ -20,4 +20,4 @@ Signed release build (refuses debug key):
 powershell -ExecutionPolicy Bypass -File packaging\build-apk.ps1 -Release
 ```
 
-Artifacts are written to `dist/OpenRig-BT-Midi-v<version>-android.<N>.apk` with a matching `.sha256` sidecar and recorded in `dist/builds.tsv`. Existing build numbers are never overwritten.
+Artifacts are written to `dist/OpenRig-BT-MIDI-Controller-v<version>.apk` with a matching `.sha256` sidecar and recorded in `dist/builds.tsv`. Existing versions are never overwritten (bump `Cargo.toml` for each new build).

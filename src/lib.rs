@@ -30,14 +30,14 @@ pub mod updater;
 /// The GitHub repository releases (and updates) come from.
 pub const UPDATE_REPO: &str = "askitcommv-bit/openrig-bt-midi-controller";
 
-/// The version name (`0.1.0-android.1`, set by the APK builder; crate version otherwise).
+/// The version name (set by the APK builder; crate version otherwise).
 pub fn version() -> &'static str {
     option_env!("OPENRIG_ANDROID_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
-/// The APK's build number (its versionCode), or `None` outside a packaged build.
+/// Optional build number for legacy builds (`0` or unset is omitted).
 pub fn build_number() -> Option<&'static str> {
-    option_env!("OPENRIG_ANDROID_BUILD")
+    option_env!("OPENRIG_ANDROID_BUILD").filter(|b| !b.is_empty() && *b != "0")
 }
 
 /// The commit the build came from (short hash, `-dirty` when the tree had changes).
@@ -45,7 +45,7 @@ pub fn commit() -> Option<&'static str> {
     option_env!("OPENRIG_ANDROID_COMMIT")
 }
 
-/// `v0.1.0 · build 1 · 1a2b3c4`, for About.
+/// `v0.1.1 · 1a2b3c4`, for About.
 pub fn build_label() -> String {
     let mut s = format!("v{}", version());
     if let Some(b) = build_number() {

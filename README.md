@@ -12,7 +12,7 @@ Built in the OpenRig dark visual design language so it feels right at home along
 
 Android 8.0 or later, on a phone or tablet with Bluetooth LE peripheral support (almost every device since 2017).
 
-1. Open the **[latest release](https://github.com/askitcommv-bit/openrig-bt-midi-controller/releases/latest)** on your phone and download `OpenRig-BT-MIDI-Controller-vX.Y.Z-android.N.apk`.
+1. Open the **[latest release](https://github.com/askitcommv-bit/openrig-bt-midi-controller/releases/latest)** on your phone and download `OpenRig-BT-MIDI-Controller-vX.Y.Z.apk`.
 2. Open it to install (Android asks once to allow installs from your browser or file manager).
 3. Open **OpenRig BT MIDI** and allow **Nearby devices** (Android's Bluetooth permission; never used for location).
 
