@@ -106,6 +106,8 @@ public final class OpenRigBlePeripheral {
     private static Handler handler;
     private static boolean rssiLoopRunning;
     private static final long RSSI_POLL_MS = 2000;
+    /** Drop a connected peer that never subscribes to MIDI CCCD (stale pre-restart ACL or non-MIDI BLE). */
+    private static final long UNSUBSCRIBED_TIMEOUT_MS = 4000;
 
     private OpenRigBlePeripheral() {
     }
@@ -304,7 +306,10 @@ public final class OpenRigBlePeripheral {
         stopAdvertising();
         try {
             for (Host h : hosts.values()) {
-                if (h.priority != null) h.priority.close();
+                if (h.priority != null) {
+                    try { h.priority.disconnect(); } catch (Exception ignored) { }
+                    try { h.priority.close(); } catch (Exception ignored) { }
+                }
                 if (server != null) server.cancelConnection(h.device);
             }
             if (server != null) server.close();
@@ -616,6 +621,32 @@ public final class OpenRigBlePeripheral {
         }
     }
 
+    private static void dropIfUnsubscribed(String key, Host expected) {
+        BluetoothGattServer s;
+        BluetoothGatt prio = null;
+        BluetoothDevice dev = null;
+        synchronized (OpenRigBlePeripheral.class) {
+            Host cur = hosts.get(key);
+            if (cur != expected || cur.subscribed) return;
+            hosts.remove(key);
+            prio = cur.priority;
+            cur.priority = null;
+            dev = cur.device;
+            s = server;
+            advertising = false;
+        }
+        Log.i(TAG, "Dropping stale unsubscribed peer " + key + " so it can reconnect cleanly");
+        if (prio != null) {
+            try { prio.disconnect(); } catch (Exception ignored) { }
+            try { prio.close(); } catch (Exception ignored) { }
+        }
+        if (s != null && dev != null) {
+            try { s.cancelConnection(dev); } catch (SecurityException ignored) { }
+        }
+        ensureAdvertising();
+        changed();
+    }
+
     private static final BluetoothGattServerCallback gattCallback = new BluetoothGattServerCallback() {
         @Override
         public void onServiceAdded(int status, BluetoothGattService service) {
@@ -629,8 +660,9 @@ public final class OpenRigBlePeripheral {
         public void onConnectionStateChange(BluetoothDevice device, int st, int newState) {
             Log.i(TAG, "onConnectionStateChange dev=" + device.getAddress() + " status=" + st + " newState=" + newState);
             Host connectedHost = null;
+            boolean alreadySubscribed = false;
+            final String key = device.getAddress();
             synchronized (OpenRigBlePeripheral.class) {
-                String key = device.getAddress();
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
                     Host h = hosts.get(key);
                     if (h == null) {
@@ -640,13 +672,12 @@ public final class OpenRigBlePeripheral {
                         refreshNameFromDevice(h);
                     }
                     connectedHost = h;
+                    alreadySubscribed = h.subscribed;
                 } else {
                     Host h = hosts.remove(key);
                     if (h != null && h.priority != null) {
-                        try {
-                            h.priority.close();
-                        } catch (SecurityException ignored) {
-                        }
+                        try { h.priority.disconnect(); } catch (Exception ignored) { }
+                        try { h.priority.close(); } catch (Exception ignored) { }
                     }
                     unconfirmed = 0;
                     // On disconnect, advertising may have stopped on single-set controllers.
@@ -654,7 +685,15 @@ public final class OpenRigBlePeripheral {
                 }
             }
             if (connectedHost != null) {
-                attachClientHelper(connectedHost);
+                if (alreadySubscribed) {
+                    attachClientHelper(connectedHost);
+                } else {
+                    // Defer connectGatt until the host subscribes to MIDI CCCD; if it never does
+                    // (e.g. a host holding stale GATT handles from before an app restart), cancel
+                    // our connection after UNSUBSCRIBED_TIMEOUT_MS so the host cleanly reconnects.
+                    final Host pending = connectedHost;
+                    handler().postDelayed(() -> dropIfUnsubscribed(key, pending), UNSUBSCRIBED_TIMEOUT_MS);
+                }
             } else {
                 ensureAdvertising();
             }
