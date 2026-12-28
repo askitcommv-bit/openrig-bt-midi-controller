@@ -50,8 +50,10 @@ impl Points {
 }
 
 /// A movement a control can follow.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "snake_case"))]
 pub enum Source {
+    #[default]
     Mouth,
     HeadTilt,
 }

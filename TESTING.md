@@ -57,9 +57,9 @@ python tools/ble-midi-probe/probe.py rtt "<name>" -n 300 --echo
 
 Repeat with **Low latency** on and off. Turn Echo off afterwards (it resets off on every start).
 
-## 5. Face control test
+## 5. Face control
 
-Settings > Face control > **Open the test**, allow the camera. The big number is the time from the sensor starting on a picture to its MIDI handed to Bluetooth; Bluetooth's own trip, the host and the smoothing come on top. Mouth sends CC 102, head tilt CC 103 (channel 1). The same numbers go to the log every 3 seconds:
+Edit > **+ Add > Motion (face)**, allow the camera, set the range, **Done**, tap the control to switch it on. Settings > **Send-time readout** shows the time from the sensor starting on a picture to its MIDI handed to Bluetooth; Bluetooth's own trip, the host and the smoothing come on top. The same numbers go to the log every 3 seconds:
 
 ```powershell
 adb -s $P logcat | findstr /C:"face Stats"

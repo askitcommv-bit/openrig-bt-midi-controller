@@ -4,9 +4,10 @@
 use super::kit::{self, mix, rgb, text_on};
 use crate::engine::CtlState;
 use crate::midi;
-use crate::model::{Control, Kind, PadAction, PadMode, PageTarget, TextSize, TiltAxis};
+use crate::model::{source_name, Continuous, Control, Kind, Motion, PadAction, PadMode, PageTarget, TextSize, TiltAxis};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Shape, StrokeKind};
 use crate::theme;
+use openrig_face::Source;
 use std::f32::consts::PI;
 use std::time::{Duration, Instant};
 
@@ -57,6 +58,7 @@ pub fn control(p: &Painter, r: Rect, c: &Control, st: &CtlState, o: Opts) {
         Kind::Xy { x, y, .. } => xy(p, r, c, color, st, o, (midi::describe_continuous(x), midi::describe_continuous(y))),
         Kind::Text { size, filled } => text(p, r, &c.label, color, *size, *filled, o),
         Kind::Tilt { axis, target, range, .. } => tilt(p, r, c, color, *axis, st, o, &midi::format_value(target, range, st.raw[0]), target),
+        Kind::Motion { motion: m, target, range } => motion(p, r, c, color, m, st, o, &midi::format_value(target, range, st.raw[0]), target),
     }
 }
 
@@ -265,6 +267,96 @@ fn tilt(p: &Painter, r: Rect, c: &Control, color: Color32, axis: TiltAxis, st: &
     let axis_name = if axis == TiltAxis::Pitch { "pitch" } else { "roll" };
     let detail = if on { format!("{angle:+.0}°  →  {value}") } else { format!("{axis_name} · {}", midi::describe_continuous(target)) };
     p.text(pos2(r.center().x, bar.bottom() + (r.bottom() - bar.bottom()) * 0.45), Align2::CENTER_CENTER, detail, FontId::proportional((size * 0.7).max(11.0)), theme::MUTED);
+}
+
+/// A face that does what the control follows: the mouth opens, the head tilts.
+fn face(p: &Painter, r: Rect, m: &Motion, v: f32, color: Color32) {
+    let (c, s) = (r.center(), r.width().min(r.height()) / 2.0);
+    let turn = if m.source == Source::HeadTilt { (v - 0.5) * 0.9 } else { 0.0 };
+    let (sin, cos) = turn.sin_cos();
+    let at = |x: f32, y: f32| c + vec2(x * cos - y * sin, x * sin + y * cos) * s;
+    let line = kit::line((s * 0.09).max(1.0), color);
+    let oval = |y: f32, w: f32, h: f32| -> Vec<Pos2> {
+        (0..32).map(|i| (i as f32 / 16.0 * PI).sin_cos()).map(|(sin, cos)| at(cos * w, y + sin * h)).collect()
+    };
+    p.add(Shape::closed_line(oval(0.0, 0.76, 0.94), line));
+    for x in [-0.3, 0.3] {
+        p.circle_filled(at(x, -0.18), (s * 0.09).max(1.0), color);
+    }
+    let open = if m.source == Source::Mouth { v } else { 0.0 };
+    p.add(Shape::closed_line(oval(0.42, 0.27, 0.02 + 0.28 * open), line));
+}
+
+/// A motion control: a wide one is a box with a bar, a tall one a slider.
+#[allow(clippy::too_many_arguments)]
+fn motion(p: &Painter, r: Rect, c: &Control, color: Color32, m: &Motion, st: &CtlState, o: Opts, value: &str, target: &Continuous) {
+    let (on, blind) = (st.on, st.on && !st.seen);
+    let tint = if blind { theme::WARN } else { color };
+    let live = if on { tint } else { theme::MUTED };
+    p.rect(r, radius(r), if on { mix(theme::CARD, tint, 0.16) } else { theme::CARD }, kit::line(if on { 2.0 } else { 1.0 }, if on { tint } else { theme::LINE }), StrokeKind::Inside);
+    let tall = r.height() > r.width() * 1.3;
+    let pad = (r.width().min(r.height()) * 0.1).clamp(2.0, 12.0);
+    let inner = r.shrink(pad);
+    let size = (r.width().min(r.height()) * 0.17).clamp(11.0, 24.0);
+    // Where the face, the bar and the words go.
+    let head = if tall { inner.width().min(inner.height() * 0.3) } else { inner.height().min(inner.width() * 0.32) };
+    let words = if o.mini { 0.0 } else { size * 1.35 };
+    let (at, bar) = if tall {
+        let at = Rect::from_center_size(pos2(inner.center().x, inner.top() + words + head / 2.0), vec2(head, head));
+        let w = (inner.width() * 0.45).min(60.0);
+        let top = at.bottom() + pad;
+        (at, Rect::from_min_max(pos2(inner.center().x - w / 2.0, top), pos2(inner.center().x + w / 2.0, (inner.bottom() - words).max(top + 1.0))))
+    } else {
+        let at = Rect::from_center_size(pos2(inner.left() + head / 2.0, inner.center().y), vec2(head, head));
+        let h = (r.height() * 0.13).clamp(3.0, 18.0);
+        (at, Rect::from_min_size(pos2(at.right() + pad, inner.center().y - h / 2.0), vec2((inner.right() - at.right() - pad).max(1.0), h)))
+    };
+    let v = st.v[0];
+    face(p, at.shrink(head * 0.06), m, v, live);
+    let round = CornerRadius::same((bar.width().min(bar.height()) * 0.3).clamp(1.0, 8.0) as u8);
+    p.rect_filled(bar, round, theme::BG);
+    let filled = if tall {
+        Rect::from_min_max(pos2(bar.left(), egui::lerp(bar.bottom()..=bar.top(), v)), bar.max)
+    } else {
+        Rect::from_min_max(bar.min, pos2(egui::lerp(bar.left()..=bar.right(), v), bar.bottom()))
+    };
+    p.rect_filled(filled, round, live);
+    if o.mini {
+        return;
+    }
+    let title = if c.label.is_empty() { source_name(m.source) } else { &c.label };
+    let badge = match (on, blind) {
+        (_, true) => "NO FACE",
+        (true, _) => "ON",
+        _ => "OFF",
+    };
+    if tall {
+        let g = kit::fit_text(p, title, size, 9.0, inner.width(), theme::TEXT);
+        p.galley(pos2(r.center().x - g.size().x / 2.0, inner.top()), g, theme::TEXT);
+        let g = kit::fit_text(p, if on && !blind { value } else { badge }, size, 9.0, inner.width(), live);
+        p.galley(pos2(r.center().x - g.size().x / 2.0, inner.bottom() - g.size().y), g, live);
+        return;
+    }
+    let b = kit::fit_text(p, badge, size * 0.8, 9.0, bar.width() * 0.45, live);
+    let badge_w = b.size().x;
+    p.galley(pos2(inner.right() - badge_w, inner.top()), b, live);
+    let g = kit::fit_text(p, title, size, 9.0, (bar.width() - badge_w - 6.0).max(10.0), theme::TEXT);
+    p.galley(pos2(bar.left(), inner.top()), g, theme::TEXT);
+    if inner.bottom() - bar.bottom() < size {
+        return;
+    }
+    let detail = if blind {
+        "Can't see your face".to_string()
+    } else if on {
+        value.to_string()
+    } else if o.show_midi {
+        format!("{} · tap to switch on", midi::describe_continuous(target))
+    } else {
+        "Tap to switch on".to_string()
+    };
+    let fg = if on { theme::TEXT } else { theme::MUTED };
+    let g = kit::fit_text(p, &detail, if on && !blind { size } else { size * 0.75 }, 9.0, bar.width(), fg);
+    p.galley(pos2(bar.left(), inner.bottom() - g.size().y), g, fg);
 }
 
 /// A layout page drawn small, for the layout list.

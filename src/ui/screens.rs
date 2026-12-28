@@ -296,12 +296,7 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
             }
         });
         kit::heading(ui, "Face control");
-        kit::card(ui, |ui| {
-            ui.label(RichText::new("Opening your mouth or tilting your head moves a control, through the front camera. This is a test of how fast and steady it is on this phone.").color(theme::MUTED));
-            if kit::button(ui, "Open the test", kit::Tone::Normal, true).clicked() {
-                app.screen = Screen::Face;
-            }
-        });
+        kit::card(ui, |ui| super::face::card(app, ui));
         kit::heading(ui, "Layouts & backup");
         kit::card(ui, |ui| {
             let count = app.layouts.len();

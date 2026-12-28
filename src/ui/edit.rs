@@ -2,6 +2,7 @@
 //! move, corner handles to resize, snap to grid; a toolbar (add, undo / redo, snap, pages, menu);
 //! an inspector for the selected control, or for the layout and page when nothing is selected.
 
+use openrig_face::Source;
 use super::{draw, kit, play, App, Ask, Screen};
 use crate::midi;
 use crate::model::*;
@@ -254,6 +255,16 @@ const ADDERS: &[(&str, Maker)] = &[
             "Tilt".into(),
         )
     }),
+    ("Motion (face)", |l, a| {
+        // From 102: undefined in the MIDI spec and in OpenRig's default maps, so nothing reacts
+        // until it's assigned.
+        let cc = free_cc(l, 102);
+        (
+            Kind::Motion { motion: Motion::default(), target: Continuous::Cc { channel: 1, cc, hires: false }, range: Range::new(0, 127) },
+            NRect::new(0.0, 0.0, 0.3, (0.15 * a).clamp(0.16, 0.4)),
+            source_name(Source::Mouth).into(),
+        )
+    }),
     ("Page button", |_, _| (
         Kind::Pad { mode: PadMode::Momentary, action: PadAction::Page { target: PageTarget::Next } },
         NRect::new(0.0, 0.0, 0.22, 0.14),
@@ -268,7 +279,7 @@ fn free_cc(l: &Layout, from: u8) -> u8 {
         .controls()
         .flat_map(|c| match &c.kind {
             Kind::Pad { action: PadAction::Cc { cc, .. }, .. } => vec![*cc],
-            Kind::Fader { target: Continuous::Cc { cc, .. }, .. } | Kind::Knob { target: Continuous::Cc { cc, .. }, .. } | Kind::Tilt { target: Continuous::Cc { cc, .. }, .. } => vec![*cc],
+            Kind::Fader { target: Continuous::Cc { cc, .. }, .. } | Kind::Knob { target: Continuous::Cc { cc, .. }, .. } | Kind::Tilt { target: Continuous::Cc { cc, .. }, .. } | Kind::Motion { target: Continuous::Cc { cc, .. }, .. } => vec![*cc],
             Kind::Xy { x, y, .. } => [x, y].iter().filter_map(|t| if let Continuous::Cc { cc, .. } = t { Some(*cc) } else { None }).collect(),
             _ => vec![],
         })
@@ -619,6 +630,14 @@ fn control_inspector(app: &mut App, ui: &mut Ui, original: Control) {
             });
             ui.label(egui::RichText::new("In play mode: tap it to switch it on (the angle then is the middle), hold it to re-centre.").color(theme::MUTED));
             continuous_ui(ui, (id, "t"), "Sends", target, range);
+        }
+        Kind::Motion { motion, target, range } => {
+            let was = motion.source;
+            super::face::settings(app, ui, id, motion);
+            if motion.source != was && c.label == source_name(was) {
+                c.label = source_name(motion.source).into();
+            }
+            continuous_ui(ui, (id, "m"), "Sends", target, range);
         }
     }
 

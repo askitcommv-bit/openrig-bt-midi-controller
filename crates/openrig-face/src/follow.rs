@@ -5,12 +5,29 @@ use crate::{Ahead, OneEuro, Points, Response, Source};
 /// The player's own range, from "Set my range": the measurement at rest and at full reach.
 /// `full` may be below `rest` (a tilt to the other side).
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Span {
     pub rest: f32,
     pub full: f32,
 }
 
 impl Span {
+    /// A range that suits most faces, until the player sets their own.
+    pub fn usual(source: Source) -> Self {
+        match source {
+            Source::Mouth => Self { rest: 0.05, full: 0.6 },
+            Source::HeadTilt => Self { rest: 0.0, full: 20.0 },
+        }
+    }
+
+    /// This range made safe to use, whatever a file said.
+    pub fn sane(self, source: Source) -> Self {
+        let [lo, hi] = source.reach();
+        let near = lo - (hi - lo)..=hi + (hi - lo);
+        let ok = near.contains(&self.rest) && near.contains(&self.full);
+        Some(self).filter(|_| ok).and_then(|s| Self::new(source, s.rest, s.full)).unwrap_or(Self::usual(source))
+    }
+
     /// `None` when the two are too close to tell a movement from noise: ask the player again.
     pub fn new(source: Source, rest: f32, full: f32) -> Option<Self> {
         (rest.is_finite() && full.is_finite() && (full - rest).abs() >= source.min_span()).then_some(Self { rest, full })
@@ -54,6 +71,7 @@ impl Span {
 
 /// What a control does when the face is gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "snake_case"))]
 pub enum Lost {
     /// Keeps its last value.
     #[default]

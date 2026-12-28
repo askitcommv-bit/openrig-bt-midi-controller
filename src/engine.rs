@@ -48,7 +48,7 @@ pub enum Out {
 pub struct CtlState {
     /// Fingers on it.
     pub held: u8,
-    /// A pad's light (held, toggled on, or lit by the host); a tilt control's switch.
+    /// A pad's light (held, toggled on, or lit by the host); a tilt or motion control's switch.
     pub on: bool,
     /// Positions on the travel, 0..1 (`[x, y]` for an XY pad; `[v, _]` otherwise).
     pub v: [f32; 2],
@@ -61,6 +61,8 @@ pub struct CtlState {
     /// Tilt: the angle that sits mid-travel, and the newest angle.
     pub tilt_zero: f32,
     pub angle: f32,
+    /// Motion: the camera sees the face now.
+    pub seen: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -217,6 +219,13 @@ impl Engine {
                 self.states.entry(id).or_default().held += 1;
                 Grab::Tilt { since: now }
             }
+            Kind::Motion { .. } => {
+                let st = self.states.entry(id).or_default();
+                st.on = !st.on;
+                st.struck = Some(now);
+                out.push(Out::Haptic);
+                Grab::Inert
+            }
             Kind::Text { .. } => Grab::Inert,
         };
         self.grabs.insert(key, (id, grab));
@@ -356,6 +365,24 @@ impl Engine {
         out
     }
 
+    /// Shows where a motion control is. Its values are sent from the camera thread
+    /// ([`crate::face`]), not from here.
+    pub fn show_motion(&mut self, id: u32, v: Option<f32>, range: &Range, seen: bool) {
+        let st = self.states.entry(id).or_default();
+        st.seen = seen;
+        if let Some(v) = v {
+            st.v[0] = v;
+            st.raw[0] = range.raw(v);
+        }
+    }
+
+    /// Switches every motion control off (the camera isn't allowed).
+    pub fn motion_off(&mut self, layout: &Layout) {
+        for c in layout.controls().filter(|c| matches!(c.kind, Kind::Motion { .. })) {
+            self.states.entry(c.id).or_default().on = false;
+        }
+    }
+
     /// A message from the host: lights pads and moves values that match it (a control under a
     /// finger keeps the finger's value). True when anything changed.
     pub fn from_host(&mut self, layout: &Layout, msg: &[u8], now: Instant) -> bool {
@@ -411,6 +438,7 @@ fn rest_state(c: &Control) -> CtlState {
             init(1, y, y_range, v);
         }
         Kind::Tilt { target, range, .. } => init(0, target, range, 0.5),
+        Kind::Motion { motion, target, range } => init(0, target, range, if motion.source.centred() { 0.5 } else { 0.0 }),
         _ => {}
     }
     st
@@ -577,6 +605,19 @@ mod tests {
         assert_eq!(e.state(1).v[0], 1.0);
         e.begin(&l, 0, 1, 0.05, 0.5, GEO, now);
         assert!(!e.from_host(&l, &[0xB0, 7, 0], now));
+    }
+
+    #[test]
+    fn a_tap_switches_motion_and_leaving_play_keeps_it() {
+        let motion = crate::model::Motion::default();
+        let m = ctl(1, NRect::new(0.0, 0.0, 0.3, 0.3), Kind::Motion { motion, target: Continuous::Cc { channel: 1, cc: 102, hires: false }, range: Range::new(0, 127) });
+        let l = layout(vec![m]);
+        let mut e = Engine::new(&l);
+        let now = Instant::now();
+        assert_eq!(e.begin(&l, 0, 1, 0.1, 0.1, GEO, now), vec![Out::Haptic]);
+        assert!(e.release_all(&l, now).is_empty() && e.state(1).on);
+        e.motion_off(&l);
+        assert!(!e.state(1).on);
     }
 
     #[test]

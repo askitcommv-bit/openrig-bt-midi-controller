@@ -5,6 +5,7 @@ use std::f32::consts::TAU;
 
 /// How eagerly a control follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "snake_case"))]
 pub enum Response {
     Smooth,
     #[default]

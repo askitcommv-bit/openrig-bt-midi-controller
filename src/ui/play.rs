@@ -309,7 +309,8 @@ fn bar_ui(
 
     if app.settings.latency_readout {
         let s = app.link.stats();
-        let t = format!("notify {:.2} ms · max queue {:.1} ms · {} pkts", s.last_notify_us as f32 / 1000.0, s.max_queue_wait_us as f32 / 1000.0, s.packets);
+        let face = app.face.readout().map(|t| format!("{t} · ")).unwrap_or_default();
+        let t = format!("{face}notify {:.2} ms · max queue {:.1} ms · {} pkts", s.last_notify_us as f32 / 1000.0, s.max_queue_wait_us as f32 / 1000.0, s.packets);
         p.text(pos2(right_bound.left() - 10.0, bar.center().y), Align2::RIGHT_CENTER, t, FontId::proportional(12.0), theme::MUTED);
     }
 

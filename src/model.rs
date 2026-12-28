@@ -6,6 +6,7 @@
 //! ([`LayoutFile`] for import / export); every field has a default, so files from newer or older
 //! versions load, and [`Layout::sanitize`] repairs anything out of range.
 
+use openrig_face::{Lost, Response, Source, Span};
 use serde::{Deserialize, Serialize};
 
 pub const FILE_FORMAT: &str = "openrig-bt-midi-layout";
@@ -293,6 +294,42 @@ pub enum TiltAxis {
     Roll,
 }
 
+/// How a [`Kind::Motion`] follows the player's face.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Motion {
+    pub source: Source,
+    /// The measurements where the control's travel begins and ends.
+    pub span: Span,
+    /// Head tilt: only the head counts, not how the phone leans.
+    pub ignore_phone: bool,
+    /// The movement goes the other way through its range; the range stays where it is.
+    pub swapped: bool,
+    pub response: Response,
+    /// What it does while the camera can't see the face.
+    pub lost: Lost,
+}
+
+impl Motion {
+    pub fn new(source: Source) -> Self {
+        Self { source, span: Span::usual(source), ignore_phone: true, swapped: false, response: Response::default(), lost: Lost::default() }
+    }
+}
+
+impl Default for Motion {
+    fn default() -> Self {
+        Self::new(Source::Mouth)
+    }
+}
+
+/// What a movement is called.
+pub fn source_name(source: Source) -> &'static str {
+    match source {
+        Source::Mouth => "Mouth open",
+        Source::HeadTilt => "Head tilt",
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Kind {
@@ -340,6 +377,14 @@ pub enum Kind {
         #[serde(default = "default_tilt_span")]
         span_deg: f32,
     },
+    /// Follows the player's face through the front camera. Tap to switch it on and off.
+    Motion {
+        #[serde(default)]
+        motion: Motion,
+        #[serde(default)]
+        target: Continuous,
+        range: Range,
+    },
 }
 
 fn yes() -> bool {
@@ -359,6 +404,7 @@ impl Kind {
             Kind::Xy { .. } => "XY pad",
             Kind::Text { .. } => "Text",
             Kind::Tilt { .. } => "Tilt",
+            Kind::Motion { .. } => "Motion",
         }
     }
 }
@@ -599,6 +645,11 @@ impl Layout {
                         sanitize_range(range, target);
                         *span_deg = if span_deg.is_finite() { span_deg.clamp(10.0, 180.0) } else { 50.0 };
                     }
+                    Kind::Motion { motion, target, range } => {
+                        sanitize_continuous(target);
+                        sanitize_range(range, target);
+                        motion.span = motion.span.sane(motion.source);
+                    }
                     Kind::Text { .. } => {}
                 }
             }
@@ -690,6 +741,20 @@ mod tests {
         assert_eq!(c[0].kind, Kind::Pad { mode: PadMode::Momentary, action: PadAction::Cc { channel: 1, cc: 127, on: 127, off: 0 } });
         // CC 40 can't be 14-bit; the range shrinks to 7 bits.
         assert_eq!(c[1].kind, Kind::Knob { target: Continuous::Cc { channel: 16, cc: 40, hires: false }, range: Range::new(0, 127) });
+    }
+
+    #[test]
+    fn a_motion_control_is_saved_whole_and_repaired() {
+        let motion = Motion { span: Span { rest: 4.0, full: -18.0 }, swapped: true, ignore_phone: false, response: Response::Fast, lost: Lost::BackToStart, ..Motion::new(Source::HeadTilt) };
+        let kind = Kind::Motion { motion, target: Continuous::Cc { channel: 3, cc: 102, hires: false }, range: Range::new(10, 90) };
+        let l = Layout { id: "m".into(), name: "M".into(), orientation: Orientation::Landscape, grid: 24, pages: vec![Page { name: String::new(), controls: vec![Control { kind, ..pad(1, 0.0) }] }] };
+        assert_eq!(LayoutFile::parse(&LayoutFile::new(&l).to_json()).unwrap(), l);
+        let bad = r##"{"format":"openrig-bt-midi-layout","version":1,"layout":{"name":"x","pages":[{"controls":[
+            {"id":1,"rect":{"x":0,"y":0,"w":0.2,"h":0.2},"kind":"motion","motion":{"source":"head_tilt","span":{"rest":9999,"full":1}},"range":{"min":0,"max":127}},
+            {"id":2,"rect":{"x":0,"y":0,"w":0.2,"h":0.2},"kind":"motion","range":{"min":0,"max":127}}]}]}}"##;
+        let c = &LayoutFile::parse(bad).unwrap().pages[0].controls;
+        assert!(matches!(c[0].kind, Kind::Motion { motion, .. } if motion == Motion::new(Source::HeadTilt)), "{:?}", c[0].kind);
+        assert!(matches!(c[1].kind, Kind::Motion { motion, .. } if motion == Motion::default()));
     }
 
     #[test]

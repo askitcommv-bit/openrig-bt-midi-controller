@@ -31,6 +31,10 @@ pub struct Settings {
     pub lock_edit_button: bool,
     /// Swipe left or right across empty space or the top bar to switch pages.
     pub swipe_pages: bool,
+    /// Face control: guess where a movement is heading, to hide the camera's delay.
+    pub face_look_ahead: bool,
+    /// Face control: the most pictures a second to ask the camera for.
+    pub face_fps: u8,
     /// The "how to connect" card was put away.
     pub connect_help_hidden: bool,
 }
@@ -47,6 +51,8 @@ impl Default for Settings {
             snap: true,
             lock_edit_button: false,
             swipe_pages: true,
+            face_look_ahead: true,
+            face_fps: 60,
             connect_help_hidden: false,
         }
     }

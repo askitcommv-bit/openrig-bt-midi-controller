@@ -35,7 +35,7 @@ Multiple hosts can connect simultaneously. A foreground service notification kee
 
 ## Features
 
-- **Universal controls:** pads (momentary or toggle; CC on/off values, notes with velocity, program change with optional bank select, page switching), sliders/faders and knobs (CC with custom ranges, 14-bit CC, pitch bend, channel pressure, optional spring-back), XY pads (two continuous axes at once), text labels/dividers, and **IMU tilt** (pitch/roll sensor mapped to CC or pitch bend).
+- **Universal controls:** pads (momentary or toggle; CC on/off values, notes with velocity, program change with optional bank select, page switching), sliders/faders and knobs (CC with custom ranges, 14-bit CC, pitch bend, channel pressure, optional spring-back), XY pads (two continuous axes at once), text labels/dividers, **IMU tilt** (pitch/roll sensor mapped to CC or pitch bend), and **Motion** (your mouth opening or head tilting, followed by the front camera on the phone itself; the picture is never saved or sent).
 - **Bidirectional host feedback:** when the host sends back a matching CC, note, or program change, pads and controls update live to reflect your rig's state.
 - **Multi-page layouts & swipe navigation:** unlimited pages per layout, with optional horizontal swipe left/right to switch pages (toggleable in Settings > Playing) plus placeable `Prev`, `Next`, and direct `Page N` buttons on the grid.
 - **Custom layouts & configurable grid:** landscape or portrait layouts. Tap **Edit** (with an optional 1-second hold stage lock in Settings) to add, drag, freely resize, copy, delete, snap to a configurable `2-96` column grid, undo/redo, and customize labels, colors, and MIDI messages.

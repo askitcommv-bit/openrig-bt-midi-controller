@@ -1,15 +1,17 @@
-//! Face control, the test build's part: mouth and head tilt from the front camera as two CCs, with
-//! how long each picture took to become MIDI.
+//! Motion controls: the player's mouth or head, seen by the front camera, sent as MIDI.
 //!
 //! [`Session::frame`] runs on the camera thread and sends straight from there, so the screen's own
-//! drawing never holds a value up. The desktop preview plays a made-up face.
+//! drawing never holds a value up. The app hands over what to follow with [`Session::set`] and
+//! reads back where each control is with [`Session::view`]. The desktop preview plays a made-up
+//! face.
 
-use openrig_face::{Follower, Points, Response, Source, Span};
+use crate::midi;
+use crate::model::{Continuous, Motion, Range};
+use openrig_face::{Follower, Points, Source, Span};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-pub const SOURCES: [Source; 2] = [Source::Mouth, Source::HeadTilt];
 /// How far back the numbers on screen look.
 const WINDOW: Duration = Duration::from_secs(3);
 /// No picture for this long: the camera hasn't started, or has stopped.
@@ -17,56 +19,71 @@ const STALLED: Duration = Duration::from_secs(1);
 /// The furthest a movement is guessed ahead: further, and stops overshoot.
 const MOST_AHEAD: Duration = Duration::from_millis(45);
 
-/// One movement and the CC it sends.
+/// One control to follow the face with.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Setup {
+    /// The layout control it belongs to.
+    pub id: u32,
+    pub motion: Motion,
+    pub target: Continuous,
+    pub range: Range,
+    /// Switched on, in play mode: only then it sends.
+    pub sends: bool,
+}
+
 #[derive(Debug, Clone)]
-pub struct Control {
-    pub on: bool,
-    pub channel: u8,
-    pub cc: u8,
-    /// Head tilt: only the head counts, not how the phone leans.
-    pub level: bool,
+struct Control {
+    setup: Setup,
     follower: Follower,
     /// The newest measurement, before range and smoothing (what "set" buttons take).
     raw: Option<f32>,
     value: Option<f32>,
-    sent: Option<u8>,
+    seen: bool,
+    sent: Option<u16>,
 }
 
 impl Control {
-    fn new(source: Source, cc: u8) -> Self {
-        // Ranges that suit most faces until the player sets their own.
-        let (rest, full) = match source {
-            Source::Mouth => (0.05, 0.6),
-            Source::HeadTilt => (0.0, 20.0),
-        };
-        let span = Span { rest, full };
-        Self { on: true, channel: 1, cc, level: source == Source::HeadTilt, follower: Follower::new(source, span), raw: None, value: None, sent: None }
+    fn new(setup: Setup) -> Self {
+        let mut c = Self { setup, follower: Follower::new(setup.motion.source, setup.motion.span), raw: None, value: None, seen: false, sent: None };
+        c.apply(setup);
+        c
     }
 
-    /// The movement goes the other way through its range.
-    pub fn swapped(&self) -> bool {
-        self.follower.swapped
+    /// New settings. The movement itself carries on, so nothing jumps while a range is dragged.
+    fn apply(&mut self, setup: Setup) {
+        let m = setup.motion;
+        if m.source != self.follower.source {
+            self.follower = Follower::new(m.source, m.span);
+            (self.raw, self.value) = (None, None);
+        }
+        let f = &mut self.follower;
+        (f.span, f.swapped, f.response, f.lost) = (m.span, m.swapped, m.response, m.lost);
+        // Switched on, or sending something else: the host gets the value now.
+        if (setup.sends, setup.target, setup.range) != (self.setup.sends, self.setup.target, self.setup.range) {
+            self.sent = None;
+        }
+        self.setup = setup;
     }
 
-    pub fn set_swapped(&mut self, on: bool) {
-        self.follower.swapped = on;
-    }
-
-    /// Follows one picture. The CC message, when the value moved.
-    fn frame(&mut self, points: Option<&Points>, lean: Option<f32>, t: f64) -> Option<[u8; 3]> {
-        let levelled = points.zip(lean).filter(|_| self.level).map(|(p, lean)| p.turned(-lean));
+    /// Follows one picture. The messages, when the value moved.
+    fn frame(&mut self, points: Option<&Points>, lean: Option<f32>, t: f64) -> Vec<Vec<u8>> {
+        let level = self.setup.motion.source == Source::HeadTilt && self.setup.motion.ignore_phone;
+        let levelled = points.zip(lean).filter(|_| level).map(|(p, lean)| p.turned(-lean));
         let points = levelled.as_ref().or(points);
         self.raw = points.and_then(|p| self.follower.measure(p));
-        self.value = self.follower.frame(points, t).map(|o| o.value);
-        let at = self.value? * 127.0;
+        let now = self.follower.frame(points, t);
+        self.value = now.map(|o| o.value);
+        self.seen = now.is_some_and(|o| o.tracked);
+        let Some(value) = self.value.filter(|_| self.setup.sends) else { return Vec::new() };
+        let Range { min, max } = self.setup.range;
+        let at = f32::from(min) + (f32::from(max) - f32::from(min)) * value;
         // Past half a step and a little: a still face between two steps doesn't flicker.
-        let moved = self.sent.is_none_or(|s| (at - f32::from(s)).abs() > 0.6);
-        if !self.on || !moved {
-            return None;
+        if self.sent.is_some_and(|s| (at - f32::from(s)).abs() <= 0.6) {
+            return Vec::new();
         }
-        let v = at.round() as u8;
-        self.sent = Some(v);
-        Some([0xB0 | (self.channel.clamp(1, 16) - 1), self.cc.min(127), v])
+        let raw = at.round() as u16;
+        self.sent = Some(raw);
+        midi::continuous(&self.setup.target, raw)
     }
 }
 
@@ -78,8 +95,6 @@ struct Sample {
     tracking: Duration,
     total: Duration,
     face: bool,
-    /// Head tilt as the picture shows it, the phone's lean, and the first without the second.
-    tilts: Option<[f32; 3]>,
 }
 
 /// A time over the last few seconds: the usual one, and the one only 1 in 20 is slower than.
@@ -98,7 +113,7 @@ impl Times {
     }
 }
 
-/// The numbers for the screen and the log.
+/// The numbers for the readout and the log.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Stats {
     pub fps: f32,
@@ -121,18 +136,19 @@ pub enum Status {
     Failed(String),
 }
 
-/// What the screen shows of one control.
-#[derive(Debug, Clone, Copy)]
+/// Where one control is.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct View {
     /// What the camera measures now, before range and smoothing.
     pub raw: Option<f32>,
-    /// The measurements at the bottom and top of the control's travel.
-    pub ends: [f32; 2],
-    pub midi: Option<u8>,
+    /// 0..1 of the control's travel.
+    pub value: Option<f32>,
+    /// The camera sees the face.
+    pub seen: bool,
 }
 
 struct Inner {
-    controls: [Control; 2],
+    controls: Vec<Control>,
     samples: VecDeque<Sample>,
     /// Guess where a movement is heading, to hide the camera's delay.
     ahead: bool,
@@ -144,52 +160,56 @@ struct Inner {
 #[derive(Clone)]
 pub struct Session(Arc<Mutex<Inner>>);
 
-impl Session {
-    pub fn new() -> Self {
+impl Default for Session {
+    fn default() -> Self {
         let now = Instant::now();
-        // CC 102 and 103: undefined in the MIDI spec and in OpenRig's default maps (20 to 23 change
-        // presets there), so nothing reacts until it's assigned.
-        let controls = [Control::new(SOURCES[0], 102), Control::new(SOURCES[1], 103)];
-        Session(Arc::new(Mutex::new(Inner { controls, samples: VecDeque::new(), ahead: true, failed: None, start: now, logged: now })))
+        Session(Arc::new(Mutex::new(Inner { controls: Vec::new(), samples: VecDeque::new(), ahead: true, failed: None, start: now, logged: now })))
     }
+}
 
+impl Session {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The controls to follow the face with, and whether to look ahead. Those already there carry
+    /// on with their new settings.
+    pub fn set(&self, setups: &[Setup], ahead: bool) {
+        let mut s = self.lock();
+        s.ahead = ahead;
+        s.controls.retain(|c| setups.iter().any(|x| x.id == c.setup.id));
+        for x in setups {
+            match s.controls.iter_mut().find(|c| c.setup.id == x.id) {
+                Some(c) if c.setup == *x => {}
+                Some(c) => c.apply(*x),
+                None => s.controls.push(Control::new(*x)),
+            }
+        }
+    }
+
     /// Takes one picture's result and sends what moved. `lean`: the phone's own, when it was taken;
     /// `taken`: when the sensor started on it.
-    #[allow(clippy::too_many_arguments)]
-    pub fn frame(&self, points: Option<&Points>, lean: Option<f32>, taken: Instant, camera: Duration, tracking: Duration, mut send: impl FnMut(&[u8])) {
+    pub fn frame(&self, points: Option<&Points>, lean: Option<f32>, taken: Instant, [camera, tracking]: [Duration; 2], mut send: impl FnMut(&[u8])) {
         let mut s = self.lock();
         let t = taken.saturating_duration_since(s.start).as_secs_f64();
         let ahead = if s.ahead { (camera + tracking).min(MOST_AHEAD).as_secs_f32() } else { 0.0 };
         for c in &mut s.controls {
             c.follower.ahead = ahead;
-            if let Some(msg) = c.frame(points, lean, t) {
+            for msg in c.frame(points, lean, t) {
                 send(&msg);
             }
         }
-        let tilts = points.zip(lean).and_then(|(p, lean)| {
-            Some([Source::HeadTilt.measure(p)?, lean, Source::HeadTilt.measure(&p.turned(-lean))?])
-        });
         let now = Instant::now();
         s.failed = None;
-        s.samples.push_back(Sample { at: now, camera, tracking, total: now.saturating_duration_since(taken), face: points.is_some(), tilts });
+        s.samples.push_back(Sample { at: now, camera, tracking, total: now.saturating_duration_since(taken), face: points.is_some() });
         while s.samples.front().is_some_and(|f| now - f.at > WINDOW) {
             s.samples.pop_front();
         }
         if now - s.logged >= WINDOW {
             s.logged = now;
             log::info!("face {:?}", s.stats());
-            let mut spread = [[f32::MAX, f32::MIN]; 3];
-            for tilts in s.samples.iter().filter_map(|x| x.tilts) {
-                for (r, v) in spread.iter_mut().zip(tilts) {
-                    *r = [r[0].min(v), r[1].max(v)];
-                }
-            }
-            if spread[0][0] <= spread[0][1] {
-                log::info!("face tilt: picture {:.1?}, phone {:.1?}, head {:.1?}", spread[0], spread[1], spread[2]);
+            if let Some((head, lean)) = points.and_then(|p| Source::HeadTilt.measure(p)).zip(lean) {
+                log::info!("face tilt: picture {head:.1}, phone {lean:.1}");
             }
         }
     }
@@ -213,51 +233,8 @@ impl Session {
         }
     }
 
-    pub fn view(&self, i: usize) -> View {
-        let c = &self.lock().controls[i];
-        View { raw: c.raw, ends: c.follower.span.ends(c.follower.source), midi: c.sent }
-    }
-
-    /// A control's settings, changed in place.
-    pub fn edit<R>(&self, i: usize, change: impl FnOnce(&mut Control) -> R) -> R {
-        change(&mut self.lock().controls[i])
-    }
-
-    pub fn ahead(&self) -> bool {
-        self.lock().ahead
-    }
-
-    pub fn set_ahead(&self, on: bool) {
-        self.lock().ahead = on;
-    }
-
-    pub fn set_response(&self, r: Response) {
-        for c in &mut self.lock().controls {
-            c.follower.response = r;
-        }
-    }
-
-    /// Moves the bottom (0) or top (1) of the control's travel to the measurement `to`.
-    pub fn move_end(&self, i: usize, end: usize, to: f32) {
-        let f = &mut self.lock().controls[i].follower;
-        let [lo, hi] = f.source.reach();
-        f.span = f.span.with_end(f.source, end, to.clamp(lo, hi));
-    }
-
-    /// Takes the pose held right now as one end of the control's range.
-    pub fn set_end(&self, i: usize, end: End) -> Result<(), &'static str> {
-        let mut s = self.lock();
-        let c = &mut s.controls[i];
-        let raw = c.raw.ok_or("No face right now: look at the camera and try again")?;
-        let source = c.follower.source;
-        let was = c.follower.span;
-        let wanted = match end {
-            // Moving the rest keeps the travel, so the order of the two buttons doesn't matter.
-            End::Rest => (raw, raw + was.full - was.rest),
-            End::Full => (was.rest, raw),
-        };
-        c.follower.span = Span::new(source, wanted.0, wanted.1).ok_or("Too close to the resting pose: go a bit further")?;
-        Ok(())
+    pub fn view(&self, id: u32) -> View {
+        self.lock().controls.iter().find(|c| c.setup.id == id).map(|c| View { raw: c.raw, value: c.value, seen: c.seen }).unwrap_or_default()
     }
 
     /// Starts the camera (the preview: a made-up face). Returns at once.
@@ -272,7 +249,7 @@ impl Session {
             use openrig_face::camera::{self, Event};
             let me = self.clone();
             let started = camera::start(max_fps, move |e| match e {
-                Event::Frame(f) => me.frame(f.points.as_ref(), f.lean, f.taken, f.camera, f.tracking, |msg| crate::link::send_now(msg, true)),
+                Event::Frame(f) => me.frame(f.points.as_ref(), f.lean, f.taken, [f.camera, f.tracking], |msg| crate::link::send_now(msg, true)),
                 Event::Failed(why) => me.lock().failed = Some(why),
             });
             if let Err(e) = started {
@@ -288,6 +265,9 @@ impl Session {
         openrig_face::camera::stop();
         #[cfg(not(target_os = "android"))]
         PRETEND.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        for c in &mut self.lock().controls {
+            (c.raw, c.seen) = (None, false);
+        }
     }
 
     #[cfg(not(target_os = "android"))]
@@ -301,9 +281,9 @@ impl Session {
                 std::thread::sleep(Duration::from_secs(1) / fps.max(1) as u32);
                 let t = start.elapsed().as_secs_f32();
                 let face = pretend_face(0.3 - 0.3 * (t * 2.0).cos(), 20.0 * (t * 0.9).sin());
-                let (camera, tracking) = (Duration::from_millis(38), Duration::from_millis(12));
-                let taken = Instant::now().checked_sub(camera + tracking).unwrap_or_else(Instant::now);
-                me.frame(Some(&face), Some(0.0), taken, camera, tracking, |_| {});
+                let times = [Duration::from_millis(38), Duration::from_millis(12)];
+                let taken = Instant::now().checked_sub(times[0] + times[1]).unwrap_or_else(Instant::now);
+                me.frame(Some(&face), Some(0.0), taken, times, |_| {});
             }
         });
     }
@@ -334,6 +314,24 @@ pub enum End {
     Full,
 }
 
+/// `motion` with the pose held right now (`raw`) as one end of its range.
+pub fn with_pose(motion: &Motion, end: End, raw: Option<f32>) -> Result<Span, &'static str> {
+    let raw = raw.ok_or("No face right now: look at the camera and try again")?;
+    let was = motion.span;
+    let (rest, full) = match end {
+        // Moving the rest keeps the travel, so the order of the two buttons doesn't matter.
+        End::Rest => (raw, raw + was.full - was.rest),
+        End::Full => (was.rest, raw),
+    };
+    Span::new(motion.source, rest, full).ok_or("Too close to the resting pose: go a bit further")
+}
+
+/// `motion` with the bottom (0) or top (1) of the control's travel moved to the measurement `to`.
+pub fn with_end(motion: &Motion, end: usize, to: f32) -> Span {
+    let [lo, hi] = motion.source.reach();
+    motion.span.with_end(motion.source, end, to.clamp(lo, hi))
+}
+
 impl Inner {
     fn stats(&self) -> Stats {
         let s = &self.samples;
@@ -355,92 +353,130 @@ mod tests {
 
     const MS: Duration = Duration::from_millis(1);
 
-    /// Plays `n` pictures 33 ms apart; what was sent.
-    fn play(s: &Session, from: &mut Instant, n: usize, face: Option<Points>) -> Vec<Vec<u8>> {
+    fn setup(id: u32, source: Source) -> Setup {
+        let cc = 101 + id as u8;
+        Setup { id, motion: Motion::new(source), target: Continuous::Cc { channel: 1, cc, hires: false }, range: Range::new(0, 127), sends: true }
+    }
+
+    fn both() -> [Setup; 2] {
+        [setup(1, Source::Mouth), setup(2, Source::HeadTilt)]
+    }
+
+    fn session(setups: &[Setup]) -> (Session, Instant) {
+        let s = Session::default();
+        s.set(setups, true);
+        (s, Instant::now())
+    }
+
+    /// Plays `n` pictures 33 ms apart, taken with the phone leaning `lean`; what was sent.
+    fn play_leaning(s: &Session, from: &mut Instant, n: usize, face: Points, lean: f32) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
         for _ in 0..n {
             *from += 33 * MS;
-            s.frame(face.as_ref(), None, *from, 40 * MS, 10 * MS, |m| out.push(m.to_vec()));
+            s.frame(Some(&face), Some(lean), *from, [40 * MS, 10 * MS], |m| out.push(m.to_vec()));
         }
         out
     }
 
+    fn play(s: &Session, from: &mut Instant, n: usize, face: Points) -> Vec<Vec<u8>> {
+        play_leaning(s, from, n, face, 0.0)
+    }
+
+    fn last(sent: &[Vec<u8>], cc: u8) -> Option<u8> {
+        sent.iter().rev().find(|m| m[1] == cc).map(|m| m[2])
+    }
+
     #[test]
     fn the_mouth_moves_its_cc_over_the_whole_range() {
-        let (s, mut t) = (Session::new(), Instant::now());
-        play(&s, &mut t, 60, Some(pretend_face(0.0, 0.0)));
-        assert_eq!(s.view(0).midi, Some(0));
-        let sent = play(&s, &mut t, 60, Some(pretend_face(0.8, 0.0)));
-        assert_eq!(s.view(0).midi, Some(127));
+        let (s, mut t) = session(&both());
+        assert_eq!(last(&play(&s, &mut t, 60, pretend_face(0.0, 0.0)), 102), Some(0));
+        let sent = play(&s, &mut t, 60, pretend_face(0.8, 0.0));
+        assert_eq!(last(&sent, 102), Some(127));
         assert!(sent.iter().all(|m| m[..2] == [0xB0, 102]), "the still head sends nothing: {sent:?}");
         assert!(sent.windows(2).all(|w| w[1][2] + 3 > w[0][2]), "upwards, bar a step back: {sent:?}");
     }
 
     #[test]
     fn a_still_face_goes_quiet() {
-        let (s, mut t) = (Session::new(), Instant::now());
-        play(&s, &mut t, 90, Some(pretend_face(0.3, 7.0)));
-        assert!(play(&s, &mut t, 60, Some(pretend_face(0.3, 7.0))).is_empty());
+        let (s, mut t) = session(&both());
+        play(&s, &mut t, 90, pretend_face(0.3, 7.0));
+        assert!(play(&s, &mut t, 60, pretend_face(0.3, 7.0)).is_empty());
     }
 
     #[test]
-    fn switched_off_sends_nothing() {
-        let (s, mut t) = (Session::new(), Instant::now());
-        s.edit(0, |c| c.on = false);
-        let sent = play(&s, &mut t, 30, Some(pretend_face(0.4, 10.0)));
+    fn switched_off_shows_but_sends_nothing_and_on_sends_at_once() {
+        let mut set = both();
+        set[0].sends = false;
+        let (s, mut t) = session(&set);
+        let sent = play(&s, &mut t, 60, pretend_face(0.4, 10.0));
         assert!(!sent.is_empty() && sent.iter().all(|m| m[1] == 103));
+        assert!(s.view(1).seen && s.view(1).value > Some(0.5));
+        set[0].sends = true;
+        s.set(&set, true);
+        assert!(last(&play(&s, &mut t, 1, pretend_face(0.4, 10.0)), 102).is_some());
+    }
+
+    #[test]
+    fn it_sends_what_the_control_is_set_to() {
+        let mut x = setup(1, Source::Mouth);
+        (x.target, x.range) = (Continuous::PitchBend { channel: 4 }, Range::new(16383, 8192));
+        let (s, mut t) = session(&[x]);
+        assert_eq!(play(&s, &mut t, 60, pretend_face(0.0, 0.0)).last(), Some(&vec![0xE3, 127, 127]));
+        assert_eq!(play(&s, &mut t, 60, pretend_face(0.8, 0.0)).last(), Some(&vec![0xE3, 0, 64]));
     }
 
     #[test]
     fn the_players_own_range() {
-        let (s, mut t) = (Session::new(), Instant::now());
-        assert!(s.set_end(0, End::Rest).is_err(), "no face yet");
-        play(&s, &mut t, 2, Some(pretend_face(0.2, 0.0)));
-        s.set_end(0, End::Rest).unwrap();
-        assert!(s.set_end(0, End::Full).is_err(), "the same pose twice");
-        play(&s, &mut t, 2, Some(pretend_face(0.5, 0.0)));
-        s.set_end(0, End::Full).unwrap();
-        play(&s, &mut t, 90, Some(pretend_face(0.5, 0.0)));
-        assert_eq!(s.view(0).midi, Some(127));
-        play(&s, &mut t, 90, Some(pretend_face(0.2, 0.0)));
-        assert_eq!(s.view(0).midi, Some(0));
+        let mut x = setup(1, Source::Mouth);
+        assert!(with_pose(&x.motion, End::Rest, None).is_err(), "no face yet");
+        x.motion.span = with_pose(&x.motion, End::Rest, Some(0.2)).unwrap();
+        assert!(with_pose(&x.motion, End::Full, Some(0.2)).is_err(), "the same pose twice");
+        x.motion.span = with_pose(&x.motion, End::Full, Some(0.5)).unwrap();
+        let (s, mut t) = session(&[x]);
+        assert_eq!(last(&play(&s, &mut t, 90, pretend_face(0.5, 0.0)), 102), Some(127));
+        assert_eq!(last(&play(&s, &mut t, 90, pretend_face(0.2, 0.0)), 102), Some(0));
     }
 
     #[test]
     fn the_phone_leaning_moves_nothing_unless_wanted() {
-        let (s, mut t) = (Session::new(), Instant::now());
+        let mut x = setup(2, Source::HeadTilt);
+        let (s, mut t) = session(&[x]);
         // The phone leans 12 degrees and the head is upright: the picture shows a tilted head.
-        let mut lean = |s: &Session| {
-            for _ in 0..90 {
-                t += 33 * MS;
-                s.frame(Some(&pretend_face(0.1, 12.0)), Some(12.0), t, 40 * MS, 10 * MS, |_| {});
-            }
-            s.view(1).midi
-        };
-        assert_eq!(lean(&s), Some(64));
-        s.edit(1, |c| c.level = false);
-        assert!(lean(&s) > Some(95));
+        assert_eq!(last(&play_leaning(&s, &mut t, 90, pretend_face(0.1, 12.0), 12.0), 103), Some(64));
+        x.motion.ignore_phone = false;
+        s.set(&[x], true);
+        assert!(last(&play_leaning(&s, &mut t, 90, pretend_face(0.1, 12.0), 12.0), 103) > Some(95));
     }
 
     #[test]
     fn dragging_an_end_changes_what_is_sent() {
-        let (s, mut t) = (Session::new(), Instant::now());
-        play(&s, &mut t, 90, Some(pretend_face(0.5, 0.0)));
-        assert!(s.view(0).midi < Some(127));
-        s.move_end(0, 1, 0.45);
-        play(&s, &mut t, 90, Some(pretend_face(0.5, 0.0)));
-        assert_eq!((s.view(0).midi, s.view(0).ends), (Some(127), [0.05, 0.45]));
+        let mut x = setup(1, Source::Mouth);
+        let (s, mut t) = session(&[x]);
+        assert!(last(&play(&s, &mut t, 90, pretend_face(0.5, 0.0)), 102) < Some(127));
+        x.motion.span = with_end(&x.motion, 1, 0.45);
+        s.set(&[x], true);
+        assert_eq!(last(&play(&s, &mut t, 90, pretend_face(0.5, 0.0)), 102), Some(127));
     }
 
     #[test]
-    fn swapping_turns_the_values_around() {
-        let (s, mut t) = (Session::new(), Instant::now());
-        play(&s, &mut t, 90, Some(pretend_face(0.1, 25.0)));
-        let line = |s: &Session| s.view(1).raw.map(f32::round);
-        assert_eq!((s.view(1).midi, line(&s), s.view(1).ends), (Some(127), Some(25.0), [-20.0, 20.0]));
-        s.edit(1, |c| c.set_swapped(true));
-        play(&s, &mut t, 90, Some(pretend_face(0.1, 25.0)));
-        assert_eq!((s.view(1).midi, line(&s), s.view(1).ends), (Some(0), Some(-25.0), [-20.0, 20.0]), "only the line moves");
+    fn swapping_moves_only_the_line() {
+        let mut x = setup(2, Source::HeadTilt);
+        let (s, mut t) = session(&[x]);
+        assert_eq!(last(&play(&s, &mut t, 90, pretend_face(0.1, 25.0)), 103), Some(127));
+        assert_eq!(s.view(2).raw.map(f32::round), Some(25.0));
+        x.motion.swapped = true;
+        s.set(&[x], true);
+        assert_eq!(last(&play(&s, &mut t, 90, pretend_face(0.1, 25.0)), 103), Some(0));
+        assert_eq!(s.view(2).raw.map(f32::round), Some(-25.0));
+    }
+
+    #[test]
+    fn removed_controls_stop() {
+        let (s, mut t) = session(&both());
+        s.set(&both()[..1], true);
+        let sent = play(&s, &mut t, 60, pretend_face(0.4, 10.0));
+        assert!(!sent.is_empty() && sent.iter().all(|m| m[1] == 102));
+        assert_eq!(s.view(2), View::default());
     }
 
     #[test]

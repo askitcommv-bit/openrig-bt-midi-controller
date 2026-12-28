@@ -31,8 +31,6 @@ pub enum Screen {
     Layouts,
     Templates,
     Settings,
-    /// The face control test.
-    Face,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,7 +133,7 @@ impl eframe::App for App {
                 self.updater.open = false;
             } else if self.support.open {
                 self.support.close_modal();
-            } else if self.inline_ask.is_some() || self.confirm_delete.is_some() {
+            } else if self.face.asking() || self.inline_ask.is_some() || self.confirm_delete.is_some() {
                 self.back();
             } else if self.screen == Screen::Play && play::dismiss_card(self) {
                 // Connect overlay dismissed.
@@ -233,7 +231,7 @@ impl App {
     }
 
     pub(super) fn modal_open(&self) -> bool {
-        self.updater.open || self.support.open || self.inline_ask.is_some() || self.confirm_delete.is_some()
+        self.face.asking() || self.updater.open || self.support.open || self.inline_ask.is_some() || self.confirm_delete.is_some()
     }
 
     fn layout(&self) -> &Layout {
@@ -504,8 +502,7 @@ impl App {
     }
 
     fn apply_system(&mut self) {
-        // The face test has more to show than fits a phone on its side.
-        let o = if self.screen == Screen::Face { Orientation::Portrait } else { self.layout().orientation };
+        let o = self.layout().orientation;
         if self.applied.orientation != Some(o) {
             window::set_orientation(match o {
                 Orientation::Landscape => window::Orientation::Landscape,
@@ -515,7 +512,7 @@ impl App {
         }
         let playing = self.screen == Screen::Play;
         // Hands are on the guitar, not the screen.
-        let awake = playing || self.screen == Screen::Face;
+        let awake = playing;
         if self.applied.awake != Some(awake) {
             window::set_keep_screen_on(awake);
             self.applied.awake = Some(awake);
@@ -565,7 +562,7 @@ impl App {
             self.engine.from_host(&self.layouts[self.active], &msg, now);
         }
         self.tick_tilt();
-        self.face.keep(self.screen == Screen::Face && self.focused);
+        face::tick(self, ctx);
         self.apply_system();
         if self.layout_dirty.is_some_and(|t| t.elapsed() > Duration::from_millis(400)) && !self.edit.dragging() {
             self.store.save_layout(&self.layouts[self.active]);
@@ -578,7 +575,6 @@ impl App {
             Screen::Layouts => screens::layouts(self, ctx, now),
             Screen::Templates => screens::templates(self, ctx, now),
             Screen::Settings => screens::settings(self, ctx),
-            Screen::Face => face::show(self, ctx),
         }
         self.overlays(ctx);
 
@@ -608,6 +604,10 @@ impl App {
     }
 
     fn back(&mut self) {
+        if self.face.asking() {
+            face::refuse(self);
+            return;
+        }
         if self.inline_ask.take().is_some() || self.confirm_delete.take().is_some() {
             return;
         }
@@ -625,12 +625,12 @@ impl App {
                 }
             }
             Screen::Templates => Screen::Layouts,
-            Screen::Face => Screen::Settings,
             Screen::Layouts | Screen::Settings => Screen::Play,
         };
     }
 
     fn overlays(&mut self, ctx: &egui::Context) {
+        face::ask(self, ctx);
         if let Some((text, at)) = &self.toast {
             let age = at.elapsed().as_secs_f32();
             if age > 3.0 {
