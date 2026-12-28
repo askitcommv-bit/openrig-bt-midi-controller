@@ -1,0 +1,24 @@
+[package]
+name = "openrig-face"
+description = "Face movements as control values: finds a face in camera pictures on the device, and turns mouth opening and head tilt into smoothed values inside the player's own range"
+version = "0.2.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[features]
+# Runs the face models (`litert`): LiteRT is loaded when it's first used, so nothing links to it.
+# On Android also the front camera (`camera`).
+litert = ["dep:libloading"]
+
+[dependencies]
+libloading = { version = "0.8", optional = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
+log = "0.4"
+
+[[example]]
+name = "track_picture"
+required-features = ["litert"]

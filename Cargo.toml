@@ -1,8 +1,11 @@
+[workspace]
+members = ["crates/openrig-face"]
+
 [package]
 name = "openrig-bt-midi"
 description = "OpenRig BT Midi (by askit.fun): a phone or tablet as a standalone Bluetooth LE MIDI controller you design: pads, faders, knobs, XY pads and tilt, placed, sized, labelled and coloured as you like, for any BLE MIDI host"
 edition = "2021"
-version = "0.1.2"
+version = "0.2.0-t001"
 license = "MIT OR Apache-2.0"
 publish = false
 
@@ -20,6 +23,7 @@ name = "bt-midi-preview"
 path = "src/preview.rs"
 
 [dependencies]
+openrig-face = { path = "crates/openrig-face", features = ["litert"] }
 eframe = { version = "=0.31.1", default-features = false, features = ["default_fonts", "glow"] }
 log = "0.4"
 serde = { version = "1", features = ["derive"] }

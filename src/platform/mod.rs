@@ -7,6 +7,7 @@ pub mod files;
 #[cfg(target_os = "android")]
 pub mod http;
 pub mod motion;
+pub mod permission;
 pub mod prompt;
 pub(crate) mod safe_area;
 pub(crate) mod wake;

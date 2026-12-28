@@ -57,7 +57,11 @@ jobs:
           restore-keys: android-cargo-
 
       - name: Tests
-        run: cargo test --locked
+        run: cargo test --locked --workspace
+
+      - name: Face control libraries
+        shell: pwsh
+        run: ./packaging/fetch-libs.ps1
 
       - name: Release key
         if: startsWith(github.ref, 'refs/tags/v')

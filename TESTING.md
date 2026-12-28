@@ -56,3 +56,13 @@ python tools/ble-midi-probe/probe.py rtt "<name>" -n 300 --echo
 ```
 
 Repeat with **Low latency** on and off. Turn Echo off afterwards (it resets off on every start).
+
+## 5. Face control test
+
+Settings > Face control > **Open the test**, allow the camera. The big number is the time from the sensor starting on a picture to its MIDI handed to Bluetooth; Bluetooth's own trip, the host and the smoothing come on top. Mouth sends CC 102, head tilt CC 103 (channel 1). The same numbers go to the log every 3 seconds:
+
+```powershell
+adb -s $P logcat | findstr /C:"face Stats"
+```
+
+The tracker against MediaPipe's own, on a computer: `crates/openrig-face/tools/check_against_mediapipe.py` (about 1% of the eye distance apart on 2026-12-28).

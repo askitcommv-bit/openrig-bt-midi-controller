@@ -15,7 +15,7 @@ const COLUMN: f32 = 720.0;
 
 
 /// Top bar, status bar and a scrolling centred column for `body`.
-fn page(app: &mut App, ctx: &egui::Context, title: &str, actions: impl FnOnce(&mut App, &mut Ui), body: impl FnOnce(&mut App, &mut Ui)) {
+pub(super) fn page(app: &mut App, ctx: &egui::Context, title: &str, actions: impl FnOnce(&mut App, &mut Ui), body: impl FnOnce(&mut App, &mut Ui)) {
     let side = egui::Margin::symmetric(12, 0);
     egui::TopBottomPanel::top("screen-top")
         .exact_height(58.0)
@@ -293,6 +293,13 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
             changed |= kit::switch(ui, &mut s.lock_edit_button, "Hold Edit button to unlock", "Require a 1-second hold on the Edit button in Play mode (for stage use)");
             if changed {
                 app.save_settings();
+            }
+        });
+        kit::heading(ui, "Face control");
+        kit::card(ui, |ui| {
+            ui.label(RichText::new("Opening your mouth or tilting your head moves a control, through the front camera. This is a test of how fast and steady it is on this phone.").color(theme::MUTED));
+            if kit::button(ui, "Open the test", kit::Tone::Normal, true).clicked() {
+                app.screen = Screen::Face;
             }
         });
         kit::heading(ui, "Layouts & backup");

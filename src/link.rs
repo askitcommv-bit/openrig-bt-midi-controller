@@ -86,6 +86,12 @@ fn is_probe(msg: &[u8]) -> bool {
     msg.len() >= 6 && msg[..5] == [0xF0, 0x7D, 0x4F, 0x52, 0x50] && msg.last() == Some(&0xF7)
 }
 
+/// Sends one MIDI message from any thread, at once (the camera's: no UI on the way).
+#[cfg(target_os = "android")]
+pub fn send_now(msg: &[u8], coalesce: bool) {
+    ble::send(msg, coalesce);
+}
+
 impl Link {
     pub fn start(waker: impl Fn() + Send + Sync + 'static, low_latency: bool) -> Self {
         let waker: Waker = Arc::new(waker);

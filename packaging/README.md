@@ -9,6 +9,12 @@
 - Rust with `rustup target add aarch64-linux-android`
 - `cargo install cargo-ndk`
 
+## Libraries
+Face control needs LiteRT and two face models (both Apache-2.0). Fetch them once into `.build/android-libs`; each is checked against the SHA-256 in `crates/openrig-face/android/libs.psd1`:
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\fetch-libs.ps1
+```
+
 ## Commands
 Development build (debug keystore unless `packaging/keystore.properties` or `OPENRIG_ANDROID_KEYSTORE` is set):
 ```powershell

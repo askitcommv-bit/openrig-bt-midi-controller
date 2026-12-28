@@ -10,7 +10,9 @@
     MinSdk         = 26
     TargetSdk      = 35
     Abis           = @("arm64-v8a")
-    Java           = @("android/java")
+    Java           = @("android/java", "crates/openrig-face/android/java")
+    # Face control: LiteRT and the face models.
+    Libraries      = @("crates/openrig-face/android/libs.psd1")
     Res            = "android/res"
     Manifest       = "android/AndroidManifest.xml"
     LaunchActivity = "com.askit.btmidicontroller.platform.OpenRigActivity"

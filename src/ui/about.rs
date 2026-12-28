@@ -230,6 +230,10 @@ pub fn show_about(ctx: &egui::Context, support: &mut Support) {
                         ui.add_space(6.0);
                         credit_row(ui, "egui / eframe", "The interface (MIT / Apache-2.0)", "https://github.com/emilk/egui");
                         ui.add_space(4.0);
+                        credit_row(ui, "LiteRT", "Runs the face models on the phone (Apache-2.0)", "https://github.com/google-ai-edge/LiteRT");
+                        ui.add_space(4.0);
+                        credit_row(ui, "MediaPipe face models", "Find the face and its points (Apache-2.0)", "https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker");
+                        ui.add_space(4.0);
                         credit_row(
                             ui,
                             "BLE-MIDI 1.0",

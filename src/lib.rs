@@ -6,6 +6,7 @@
 //! - [`model`]: layouts (pages of controls) and their `.btmidi.json` file format.
 //! - [`midi`]: what a control sends, and how host messages light it.
 //! - [`engine`]: touches and tilt in, MIDI out, per-control state.
+//! - [`face`]: mouth and head tilt from the front camera (openrig-face) as CCs.
 //! - [`ble`]: BLE-MIDI 1.0 packet codec, flow-control queue, and Android BLE MIDI peripheral.
 //! - [`link`]: high-level Bluetooth connection state, probe and Echo latency tests.
 //! - [`store`]: settings and layouts on disk, written atomically in the background.
@@ -16,6 +17,7 @@
 
 pub mod ble;
 pub mod engine;
+pub mod face;
 pub mod link;
 pub mod midi;
 pub mod model;

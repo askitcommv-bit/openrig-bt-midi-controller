@@ -20,6 +20,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Face control (asked for when it's first used): the picture stays in memory on this
+         device, never saved or sent. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <!-- A tick under the finger (Settings > Vibrate on press). -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- In-app updates: check latest GitHub release and stream APK into PackageInstaller. -->

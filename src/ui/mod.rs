@@ -4,6 +4,7 @@
 mod about;
 mod draw;
 mod edit;
+mod face;
 mod kit;
 mod play;
 mod screens;
@@ -30,6 +31,8 @@ pub enum Screen {
     Layouts,
     Templates,
     Settings,
+    /// The face control test.
+    Face,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +89,7 @@ pub struct App {
     screen: Screen,
     edit: EditState,
     play: play::PlayState,
+    face: face::FaceState,
     core_ask: Option<CoreAsk>,
     update_label: Option<String>,
     updater: Updater,
@@ -106,6 +110,7 @@ pub struct App {
 struct Applied {
     orientation: Option<Orientation>,
     play_mode: Option<bool>,
+    awake: Option<bool>,
 }
 
 fn waker(ctx: &egui::Context) -> impl Fn() + Send + Sync + 'static {
@@ -209,6 +214,7 @@ impl App {
             screen: Screen::Play,
             edit: EditState::default(),
             play: play::PlayState::default(),
+            face: face::FaceState::default(),
             core_ask: None,
             update_label: None,
             updater,
@@ -498,7 +504,8 @@ impl App {
     }
 
     fn apply_system(&mut self) {
-        let o = self.layout().orientation;
+        // The face test has more to show than fits a phone on its side.
+        let o = if self.screen == Screen::Face { Orientation::Portrait } else { self.layout().orientation };
         if self.applied.orientation != Some(o) {
             window::set_orientation(match o {
                 Orientation::Landscape => window::Orientation::Landscape,
@@ -507,8 +514,13 @@ impl App {
             self.applied.orientation = Some(o);
         }
         let playing = self.screen == Screen::Play;
+        // Hands are on the guitar, not the screen.
+        let awake = playing || self.screen == Screen::Face;
+        if self.applied.awake != Some(awake) {
+            window::set_keep_screen_on(awake);
+            self.applied.awake = Some(awake);
+        }
         if self.applied.play_mode != Some(playing) {
-            window::set_keep_screen_on(playing);
             window::set_immersive(playing);
             self.applied.play_mode = Some(playing);
             self.settle = Some(Instant::now() + Duration::from_millis(900));
@@ -553,6 +565,7 @@ impl App {
             self.engine.from_host(&self.layouts[self.active], &msg, now);
         }
         self.tick_tilt();
+        self.face.keep(self.screen == Screen::Face && self.focused);
         self.apply_system();
         if self.layout_dirty.is_some_and(|t| t.elapsed() > Duration::from_millis(400)) && !self.edit.dragging() {
             self.store.save_layout(&self.layouts[self.active]);
@@ -565,6 +578,7 @@ impl App {
             Screen::Layouts => screens::layouts(self, ctx, now),
             Screen::Templates => screens::templates(self, ctx, now),
             Screen::Settings => screens::settings(self, ctx),
+            Screen::Face => face::show(self, ctx),
         }
         self.overlays(ctx);
 
@@ -611,6 +625,7 @@ impl App {
                 }
             }
             Screen::Templates => Screen::Layouts,
+            Screen::Face => Screen::Settings,
             Screen::Layouts | Screen::Settings => Screen::Play,
         };
     }

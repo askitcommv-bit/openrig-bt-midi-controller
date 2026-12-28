@@ -59,6 +59,33 @@ public final class OpenRigPlatform {
         });
     }
 
+    /**
+     * Shows Android's runtime permission prompt on the UI thread (safe from any native thread).
+     * Returns {@code false} when {@code c} isn't an {@link Activity}.
+     */
+    public static boolean requestPermissions(final Context c, final String[] permissions, final int requestCode) {
+        if (!(c instanceof Activity)) return false;
+        final Activity a = (Activity) c;
+        a.runOnUiThread(() -> {
+            try {
+                a.requestPermissions(permissions, requestCode);
+            } catch (Throwable e) {
+                Log.w(TAG, "requestPermissions: " + e);
+            }
+        });
+        return true;
+    }
+
+    /** Opens Android's App Info / Permissions screen for this package on the main thread. */
+    public static void openAppSettings(final Context c) {
+        MAIN.post(() -> {
+            Intent i = new Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", c.getPackageName(), null));
+            start(c, i, "open app settings");
+        });
+    }
+
     /** Starts {@code i} from {@code c} (a new task when {@code c} isn't an activity); false if nothing handles it. */
     static boolean start(Context c, Intent i, String what) {
         if (!(c instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

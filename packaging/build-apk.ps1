@@ -25,6 +25,7 @@ param(
 $ErrorActionPreference = "Stop"
 $here = $PSScriptRoot
 $root = (Resolve-Path (Join-Path $here "..")).Path
+. (Join-Path $here "android-libs.ps1")
 $cfgPath = Join-Path $root "android\app.psd1"
 if (-not (Test-Path $cfgPath)) { throw "Missing $cfgPath" }
 $cfg = Import-PowerShellDataFile $cfgPath
@@ -209,6 +210,10 @@ foreach ($a in $abis) {
     Assert-NoLocalPaths -Binary $so -Workspace $root
     $libs += , @($so, "lib/$a/lib$($cfg.LibName).so")
 }
+$assets = @()
+foreach ($e in Expand-AndroidLibs -Libs (Get-AndroidLibs -AppDir $root -Lists $cfg.Libraries) -Abis $abis -Stage (Join-Path $stage "other")) {
+    if ($e[1] -like "lib/*") { $libs += , $e } else { $assets += , $e }
+}
 
 # --- Java ---------------------------------------------------------------------------------------
 $javaDirs = @($cfg.Java | ForEach-Object { RepoPath $_ })
@@ -242,7 +247,7 @@ if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
 $jar = Join-Path (Split-Path -Parent (Get-Command javac).Source) "jar$exe"
 $pack = Join-Path $stage "pack"
 if (Test-Path $pack) { Remove-Item -Recurse -Force $pack }
-foreach ($e in ($entries + $libs)) {
+foreach ($e in ($entries + $assets + $libs)) {
     $dst = Join-Path $pack ($e[1] -replace '/', [IO.Path]::DirectorySeparatorChar)
     New-Item -ItemType Directory -Force (Split-Path -Parent $dst) | Out-Null
     Copy-Item $e[0] $dst
@@ -253,6 +258,10 @@ if ((& $jar --help 2>&1 | Out-String) -match '--date') { $date = @("--date=2000-
 if ($LASTEXITCODE -ne 0) { throw "jar (classes.dex) failed" }
 & $jar --update --no-manifest --no-compress @date --file $unsigned -C $pack "lib"
 if ($LASTEXITCODE -ne 0) { throw "jar (lib) failed" }
+if ($assets.Count -gt 0) {
+    & $jar --update --no-manifest @date --file $unsigned -C $pack "assets"
+    if ($LASTEXITCODE -ne 0) { throw "jar (assets) failed" }
+}
 
 $aligned = Join-Path $stage "aligned.apk"
 & $zipalign -f -P 16 4 $unsigned $aligned
