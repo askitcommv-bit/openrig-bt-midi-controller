@@ -2,7 +2,7 @@
 //! previews all draw through here, so what you edit is what you play.
 
 use super::kit::{self, mix, rgb, text_on};
-use crate::engine::CtlState;
+use crate::engine::{CtlState, Sight};
 use crate::midi;
 use crate::model::{source_name, Continuous, Control, Kind, Motion, PadAction, PadMode, PageTarget, TextSize, TiltAxis};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Shape, StrokeKind};
@@ -269,28 +269,54 @@ fn tilt(p: &Painter, r: Rect, c: &Control, color: Color32, axis: TiltAxis, st: &
     p.text(pos2(r.center().x, bar.bottom() + (r.bottom() - bar.bottom()) * 0.45), Align2::CENTER_CENTER, detail, FontId::proportional((size * 0.7).max(11.0)), theme::MUTED);
 }
 
-/// A face that does what the control follows: the mouth opens, the head tilts.
-fn face(p: &Painter, r: Rect, m: &Motion, v: f32, color: Color32) {
+/// The player's face as the camera has it. Asleep: eyes closed. Looking for a face: a dashed
+/// outline and searching eyes. Tracking: filled, and it does what the player does, like a mirror.
+fn face(p: &Painter, r: Rect, m: &Motion, v: f32, sight: Sight, color: Color32) {
     let (c, s) = (r.center(), r.width().min(r.height()) / 2.0);
-    let turn = if m.source == Source::HeadTilt { (v - 0.5) * 0.9 } else { 0.0 };
+    let color = match sight {
+        Sight::Asleep => theme::MUTED,
+        Sight::Looking => theme::WARN,
+        Sight::Tracking => color,
+    };
+    let pose = m.pose(v);
+    let (turn, open) = match (sight, m.source) {
+        (Sight::Tracking, Source::HeadTilt) => (-pose.to_radians(), 0.0),
+        (Sight::Tracking, Source::Mouth) => (0.0, (pose / 0.7).clamp(0.0, 1.0)),
+        _ => (0.0, 0.0),
+    };
     let (sin, cos) = turn.sin_cos();
     let at = |x: f32, y: f32| c + vec2(x * cos - y * sin, x * sin + y * cos) * s;
     let line = kit::line((s * 0.09).max(1.0), color);
     let oval = |y: f32, w: f32, h: f32| -> Vec<Pos2> {
-        (0..32).map(|i| (i as f32 / 16.0 * PI).sin_cos()).map(|(sin, cos)| at(cos * w, y + sin * h)).collect()
+        (0..=32).map(|i| (i as f32 / 16.0 * PI).sin_cos()).map(|(sin, cos)| at(cos * w, y + sin * h)).collect()
     };
-    p.add(Shape::closed_line(oval(0.0, 0.76, 0.94), line));
-    for x in [-0.3, 0.3] {
-        p.circle_filled(at(x, -0.18), (s * 0.09).max(1.0), color);
+    let head = oval(0.0, 0.76, 0.94);
+    match sight {
+        Sight::Asleep => {
+            p.add(Shape::closed_line(head, line));
+        }
+        Sight::Looking => {
+            p.extend(Shape::dashed_line(&head, line, s * 0.24, s * 0.18));
+        }
+        Sight::Tracking => {
+            p.add(Shape::convex_polygon(head, color.gamma_multiply(0.3), line));
+        }
     }
-    let open = if m.source == Source::Mouth { v } else { 0.0 };
+    let glance = if sight == Sight::Looking { p.ctx().input(|i| (i.time * 3.0).sin() as f32) * 0.16 } else { 0.0 };
+    for x in [-0.3, 0.3] {
+        if sight == Sight::Asleep {
+            p.line_segment([at(x - 0.13, -0.16), at(x + 0.13, -0.16)], line);
+        } else {
+            p.circle_filled(at(x + glance, -0.18), (s * 0.1).max(1.0), color);
+        }
+    }
     p.add(Shape::closed_line(oval(0.42, 0.27, 0.02 + 0.28 * open), line));
 }
 
 /// A motion control: a wide one is a box with a bar, a tall one a slider.
 #[allow(clippy::too_many_arguments)]
 fn motion(p: &Painter, r: Rect, c: &Control, color: Color32, m: &Motion, st: &CtlState, o: Opts, value: &str, target: &Continuous) {
-    let (on, blind) = (st.on, st.on && !st.seen);
+    let (on, blind) = (st.on, st.on && st.sight != Sight::Tracking);
     let tint = if blind { theme::WARN } else { color };
     let live = if on { tint } else { theme::MUTED };
     p.rect(r, radius(r), if on { mix(theme::CARD, tint, 0.16) } else { theme::CARD }, kit::line(if on { 2.0 } else { 1.0 }, if on { tint } else { theme::LINE }), StrokeKind::Inside);
@@ -312,7 +338,7 @@ fn motion(p: &Painter, r: Rect, c: &Control, color: Color32, m: &Motion, st: &Ct
         (at, Rect::from_min_size(pos2(at.right() + pad, inner.center().y - h / 2.0), vec2((inner.right() - at.right() - pad).max(1.0), h)))
     };
     let v = st.v[0];
-    face(p, at.shrink(head * 0.06), m, v, live);
+    face(p, at.shrink(head * 0.06), m, v, st.sight, color);
     let round = CornerRadius::same((bar.width().min(bar.height()) * 0.3).clamp(1.0, 8.0) as u8);
     p.rect_filled(bar, round, theme::BG);
     let filled = if tall {

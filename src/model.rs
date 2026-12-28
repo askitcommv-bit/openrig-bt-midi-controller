@@ -314,6 +314,15 @@ impl Motion {
     pub fn new(source: Source) -> Self {
         Self { source, span: Span::usual(source), ignore_phone: true, swapped: false, response: Response::default(), lost: Lost::default() }
     }
+
+    /// The player's own pose with the control at `v` of its travel: how open the mouth is, or the
+    /// head's degrees in the camera's picture. Swapping changes what is sent, not the pose.
+    pub fn pose(&self, v: f32) -> f32 {
+        let [bottom, top] = self.span.ends(self.source);
+        let [lo, hi] = self.source.reach();
+        let seen = bottom + (top - bottom) * v;
+        if self.swapped { lo + hi - seen } else { seen }
+    }
 }
 
 impl Default for Motion {
@@ -755,6 +764,14 @@ mod tests {
         let c = &LayoutFile::parse(bad).unwrap().pages[0].controls;
         assert!(matches!(c[0].kind, Kind::Motion { motion, .. } if motion == Motion::new(Source::HeadTilt)), "{:?}", c[0].kind);
         assert!(matches!(c[1].kind, Kind::Motion { motion, .. } if motion == Motion::default()));
+    }
+
+    #[test]
+    fn swapping_keeps_the_pose() {
+        let mut m = Motion::new(Source::HeadTilt);
+        assert_eq!([0.0, 0.5, 1.0].map(|v| m.pose(v)), [-20.0, 0.0, 20.0]);
+        m.swapped = true;
+        assert_eq!([0.0, 0.5, 1.0].map(|v| m.pose(v)), [20.0, 0.0, -20.0]);
     }
 
     #[test]

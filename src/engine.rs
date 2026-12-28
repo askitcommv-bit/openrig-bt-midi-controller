@@ -43,6 +43,17 @@ pub enum Out {
     Page(usize),
 }
 
+/// What the camera sees for a motion control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sight {
+    /// The camera isn't on for it.
+    #[default]
+    Asleep,
+    /// The camera is on and finds no face.
+    Looking,
+    Tracking,
+}
+
 /// What a control shows.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct CtlState {
@@ -61,8 +72,8 @@ pub struct CtlState {
     /// Tilt: the angle that sits mid-travel, and the newest angle.
     pub tilt_zero: f32,
     pub angle: f32,
-    /// Motion: the camera sees the face now.
-    pub seen: bool,
+    /// Motion: what the camera sees.
+    pub sight: Sight,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -367,13 +378,11 @@ impl Engine {
 
     /// Shows where a motion control is. Its values are sent from the camera thread
     /// ([`crate::face`]), not from here.
-    pub fn show_motion(&mut self, id: u32, v: Option<f32>, range: &Range, seen: bool) {
+    pub fn show_motion(&mut self, id: u32, v: f32, range: &Range, sight: Sight) {
         let st = self.states.entry(id).or_default();
-        st.seen = seen;
-        if let Some(v) = v {
-            st.v[0] = v;
-            st.raw[0] = range.raw(v);
-        }
+        st.sight = sight;
+        st.v[0] = v;
+        st.raw[0] = range.raw(v);
     }
 
     /// Switches every motion control off (the camera isn't allowed).

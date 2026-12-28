@@ -3,6 +3,7 @@
 //! Settings.
 
 use super::{kit, App, Screen};
+use crate::engine::Sight;
 use crate::face::{self, End, Session, Setup, Status};
 use crate::model::{source_name, Kind, Motion};
 use crate::platform::permission;
@@ -70,7 +71,14 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
     app.face.keep((wanted && app.focused && permission::granted(CAMERA)).then_some(fps));
     for s in &setups {
         let v = app.face.session.view(s.id);
-        app.engine.show_motion(s.id, v.value, &s.range, v.seen);
+        let watched = app.face.running.is_some() && (s.sends || editing == Some(s.id));
+        let sight = match (watched, v.seen) {
+            (false, _) => Sight::Asleep,
+            (true, false) => Sight::Looking,
+            (true, true) => Sight::Tracking,
+        };
+        let rest = if s.motion.source.centred() { 0.5 } else { 0.0 };
+        app.engine.show_motion(s.id, v.value.unwrap_or(rest), &s.range, sight);
     }
     if app.face.running.is_some() {
         ctx.request_repaint_after(REDRAW);
