@@ -79,7 +79,8 @@ const GLIDE_S: f32 = 0.6;
 pub struct Follower {
     pub source: Source,
     pub span: Span,
-    /// The movement runs the control the other way: its bottom and top trade places.
+    /// The movement is measured mirrored: it goes the other way through the range, which stays
+    /// where it is.
     pub swapped: bool,
     pub response: Response,
     pub lost: Lost,
@@ -98,23 +99,17 @@ impl Follower {
         Self { source, span, swapped: false, response: Response::default(), lost: Lost::default(), ahead: 0.0, guess: Ahead::default(), filter: OneEuro::default(), value: None, seen: 0.0, updated: 0.0 }
     }
 
-    /// The measurements at the bottom and the top of the control's travel.
-    pub fn ends(&self) -> [f32; 2] {
-        let [a, b] = self.span.ends(self.source);
-        if self.swapped { [b, a] } else { [a, b] }
-    }
-
-    /// Moves the bottom (0) or the top (1) of the control's travel to the measurement `to`.
-    pub fn move_end(&mut self, end: usize, to: f32) {
+    /// The movement in `points`, as the range sees it.
+    pub fn measure(&self, points: &Points) -> Option<f32> {
+        let raw = self.source.measure(points)?;
         let [lo, hi] = self.source.reach();
-        let end = if self.swapped { 1 - end } else { end };
-        self.span = self.span.with_end(self.source, end, to.clamp(lo, hi));
+        Some(if self.swapped { lo + hi - raw } else { raw })
     }
 
     /// One camera frame taken at `t` seconds; `None` when it shows no face. Gives nothing until
     /// the first face, so switching a control on never sends a made-up value.
     pub fn frame(&mut self, points: Option<&Points>, t: f64) -> Option<Output> {
-        let raw = points.and_then(|p| self.source.measure(p));
+        let raw = points.and_then(|p| self.measure(p));
         let dt = (t - self.updated).max(0.0) as f32;
         self.updated = t;
         if let Some(raw) = raw {
@@ -126,7 +121,6 @@ impl Follower {
             }
             self.seen = t;
             let place = self.span.place(self.source, raw);
-            let place = if self.swapped { 1.0 - place } else { place };
             let x = place.clamp(0.0, 1.0);
             let mut value = self.filter.next(x, t, self.response);
             let (guess, sure) = self.guess.next(place, t, self.ahead);
@@ -141,7 +135,7 @@ impl Follower {
         let value = self.value?;
         let gone = t - self.seen > GRACE_S;
         if gone && self.lost == Lost::BackToStart {
-            let start = if self.source.centred() { 0.5 } else { f32::from(u8::from(self.swapped)) };
+            let start = if self.source.centred() { 0.5 } else { 0.0 };
             let step = dt / GLIDE_S;
             self.value = Some(value + (start - value).clamp(-step, step));
         }
@@ -264,10 +258,7 @@ mod tests {
         f.swapped = true;
         assert!((at(&mut f, -10.0) - right).abs() < 0.01 && (at(&mut f, 10.0) - left).abs() < 0.01);
         assert!((at(&mut f, 0.0) - 0.5).abs() < 0.01, "straight stays in the middle");
-        // The ends are the control's: the bottom is now on the other side, and moves alone.
-        assert_eq!(f.ends(), [20.0, -20.0]);
-        f.move_end(0, 30.0);
-        assert_eq!(f.ends(), [30.0, -20.0]);
+        assert_eq!(f.span.ends(f.source), [-20.0, 20.0], "the range stays where it is");
     }
 
     #[test]

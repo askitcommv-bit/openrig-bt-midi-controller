@@ -132,7 +132,7 @@ fn control(app: &mut App, ui: &mut Ui, i: usize, source: Source) {
             session.edit(i, |c| c.level = level);
         }
         let mut swapped = session.edit(i, |c| c.swapped());
-        if kit::switch(ui, &mut swapped, "Swap direction", "Tilting the other way raises the value") {
+        if kit::switch(ui, &mut swapped, "Swap direction", "The line moves the other way when you tilt") {
             session.edit(i, |c| c.set_swapped(swapped));
         }
     }
