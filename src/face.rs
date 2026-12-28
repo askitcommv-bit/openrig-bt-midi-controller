@@ -21,6 +21,8 @@ pub struct Control {
     pub on: bool,
     pub channel: u8,
     pub cc: u8,
+    /// Head tilt: only the head counts, not how the phone leans.
+    pub level: bool,
     follower: Follower,
     /// The newest measurement, before range and smoothing (what "set" buttons take).
     raw: Option<f32>,
@@ -36,11 +38,13 @@ impl Control {
             Source::HeadTilt => (0.0, 20.0),
         };
         let span = Span { rest, full };
-        Self { on: true, channel: 1, cc, follower: Follower::new(source, span), raw: None, value: None, sent: None }
+        Self { on: true, channel: 1, cc, level: source == Source::HeadTilt, follower: Follower::new(source, span), raw: None, value: None, sent: None }
     }
 
     /// Follows one picture. The CC message, when the value moved.
-    fn frame(&mut self, points: Option<&Points>, t: f64) -> Option<[u8; 3]> {
+    fn frame(&mut self, points: Option<&Points>, lean: Option<f32>, t: f64) -> Option<[u8; 3]> {
+        let levelled = points.zip(lean).filter(|_| self.level).map(|(p, lean)| p.turned(-lean));
+        let points = levelled.as_ref().or(points);
         self.raw = points.and_then(|p| self.follower.source.measure(p));
         self.value = self.follower.frame(points, t).map(|o| o.value);
         let at = self.value? * 127.0;
@@ -63,6 +67,8 @@ struct Sample {
     tracking: Duration,
     total: Duration,
     face: bool,
+    /// Head tilt as the picture shows it, the phone's lean, and the first without the second.
+    tilts: Option<[f32; 3]>,
 }
 
 /// A time over the last few seconds: the usual one, and the one only 1 in 20 is slower than.
@@ -107,7 +113,10 @@ pub enum Status {
 /// What the screen shows of one control.
 #[derive(Debug, Clone, Copy)]
 pub struct View {
-    pub value: Option<f32>,
+    /// What the camera measures now, before range and smoothing.
+    pub raw: Option<f32>,
+    /// The measurements at the bottom and top of the control's travel.
+    pub ends: [f32; 2],
     pub midi: Option<u8>,
 }
 
@@ -135,24 +144,36 @@ impl Session {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Takes one picture's result and sends what moved. `taken`: when the sensor started on it.
-    pub fn frame(&self, points: Option<&Points>, taken: Instant, camera: Duration, tracking: Duration, mut send: impl FnMut(&[u8])) {
+    /// Takes one picture's result and sends what moved. `lean`: the phone's own, when it was taken;
+    /// `taken`: when the sensor started on it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn frame(&self, points: Option<&Points>, lean: Option<f32>, taken: Instant, camera: Duration, tracking: Duration, mut send: impl FnMut(&[u8])) {
         let mut s = self.lock();
         let t = taken.saturating_duration_since(s.start).as_secs_f64();
         for c in &mut s.controls {
-            if let Some(msg) = c.frame(points, t) {
+            if let Some(msg) = c.frame(points, lean, t) {
                 send(&msg);
             }
         }
+        let tilts = points.zip(lean).and_then(|(p, lean)| {
+            Some([Source::HeadTilt.measure(p)?, lean, Source::HeadTilt.measure(&p.turned(-lean))?])
+        });
         let now = Instant::now();
         s.failed = None;
-        s.samples.push_back(Sample { at: now, camera, tracking, total: now.saturating_duration_since(taken), face: points.is_some() });
+        s.samples.push_back(Sample { at: now, camera, tracking, total: now.saturating_duration_since(taken), face: points.is_some(), tilts });
         while s.samples.front().is_some_and(|f| now - f.at > WINDOW) {
             s.samples.pop_front();
         }
         if now - s.logged >= WINDOW {
             s.logged = now;
             log::info!("face {:?}", s.stats());
+            let mut spread = [[f32::MAX, f32::MIN]; 3];
+            for tilts in s.samples.iter().filter_map(|x| x.tilts) {
+                for (r, v) in spread.iter_mut().zip(tilts) {
+                    *r = [r[0].min(v), r[1].max(v)];
+                }
+            }
+            log::info!("face tilt: picture {:.1?}, phone {:.1?}, head {:.1?}", spread[0], spread[1], spread[2]);
         }
     }
 
@@ -177,7 +198,7 @@ impl Session {
 
     pub fn view(&self, i: usize) -> View {
         let c = &self.lock().controls[i];
-        View { value: c.value, midi: c.sent }
+        View { raw: c.raw, ends: c.follower.span.ends(c.follower.source), midi: c.sent }
     }
 
     /// A control's settings, changed in place.
@@ -189,6 +210,13 @@ impl Session {
         for c in &mut self.lock().controls {
             c.follower.response = r;
         }
+    }
+
+    /// Moves the bottom (0) or top (1) of the control's travel to the measurement `to`.
+    pub fn move_end(&self, i: usize, end: usize, to: f32) {
+        let f = &mut self.lock().controls[i].follower;
+        let [lo, hi] = f.source.reach();
+        f.span = f.span.with_end(f.source, end, to.clamp(lo, hi));
     }
 
     /// Takes the pose held right now as one end of the control's range.
@@ -219,7 +247,7 @@ impl Session {
             use openrig_face::camera::{self, Event};
             let me = self.clone();
             let started = camera::start(max_fps, move |e| match e {
-                Event::Frame(f) => me.frame(f.points.as_ref(), f.taken, f.camera, f.tracking, |msg| crate::link::send_now(msg, true)),
+                Event::Frame(f) => me.frame(f.points.as_ref(), f.lean, f.taken, f.camera, f.tracking, |msg| crate::link::send_now(msg, true)),
                 Event::Failed(why) => me.lock().failed = Some(why),
             });
             if let Err(e) = started {
@@ -250,7 +278,7 @@ impl Session {
                 let face = pretend_face(0.3 - 0.3 * (t * 2.0).cos(), 20.0 * (t * 0.9).sin());
                 let (camera, tracking) = (Duration::from_millis(38), Duration::from_millis(12));
                 let taken = Instant::now().checked_sub(camera + tracking).unwrap_or_else(Instant::now);
-                me.frame(Some(&face), taken, camera, tracking, |_| {});
+                me.frame(Some(&face), Some(0.0), taken, camera, tracking, |_| {});
             }
         });
     }
@@ -307,7 +335,7 @@ mod tests {
         let mut out = Vec::new();
         for _ in 0..n {
             *from += 33 * MS;
-            s.frame(face.as_ref(), *from, 40 * MS, 10 * MS, |m| out.push(m.to_vec()));
+            s.frame(face.as_ref(), None, *from, 40 * MS, 10 * MS, |m| out.push(m.to_vec()));
         }
         out
     }
@@ -351,6 +379,32 @@ mod tests {
         assert_eq!(s.view(0).midi, Some(127));
         play(&s, &mut t, 90, Some(pretend_face(0.2, 0.0)));
         assert_eq!(s.view(0).midi, Some(0));
+    }
+
+    #[test]
+    fn the_phone_leaning_moves_nothing_unless_wanted() {
+        let (s, mut t) = (Session::new(), Instant::now());
+        // The phone leans 12 degrees and the head is upright: the picture shows a tilted head.
+        let mut lean = |s: &Session| {
+            for _ in 0..90 {
+                t += 33 * MS;
+                s.frame(Some(&pretend_face(0.1, 12.0)), Some(12.0), t, 40 * MS, 10 * MS, |_| {});
+            }
+            s.view(1).midi
+        };
+        assert_eq!(lean(&s), Some(64));
+        s.edit(1, |c| c.level = false);
+        assert!(lean(&s) > Some(95));
+    }
+
+    #[test]
+    fn dragging_an_end_changes_what_is_sent() {
+        let (s, mut t) = (Session::new(), Instant::now());
+        play(&s, &mut t, 90, Some(pretend_face(0.5, 0.0)));
+        assert!(s.view(0).midi < Some(127));
+        s.move_end(0, 1, 0.45);
+        play(&s, &mut t, 90, Some(pretend_face(0.5, 0.0)));
+        assert_eq!((s.view(0).midi, s.view(0).ends), (Some(127), [0.05, 0.45]));
     }
 
     #[test]

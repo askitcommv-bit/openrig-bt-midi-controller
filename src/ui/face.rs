@@ -2,7 +2,7 @@
 //! that takes. For judging the delay before the full Motion control is built.
 
 use super::{kit, play, screens, App};
-use crate::face::{End, Session, Status, Times, SOURCES};
+use crate::face::{End, Session, Status, Times, View, SOURCES};
 use crate::platform::permission;
 use crate::theme;
 use eframe::egui::{self, vec2, Align2, CornerRadius, FontId, RichText, Sense, Ui};
@@ -23,7 +23,7 @@ pub struct FaceState {
 
 impl Default for FaceState {
     fn default() -> Self {
-        Self { session: Session::new(), running: false, asked: false, response: Response::default(), max_fps: 30 }
+        Self { session: Session::new(), running: false, asked: false, response: Response::default(), max_fps: 60 }
     }
 }
 
@@ -50,7 +50,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
     screens::page(app, ctx, "Face control test", |_, _| {}, |app, ui| {
         if !permission::granted(CAMERA) {
-            kit::card(ui, |ui| allow(ui));
+            kit::card(ui, allow);
             return;
         }
         kit::card(ui, |ui| numbers(app, ui));
@@ -126,20 +126,15 @@ fn control(app: &mut App, ui: &mut Ui, i: usize, source: Source) {
     if kit::switch(ui, &mut on, name, "") {
         session.edit(i, |c| c.on = on);
     }
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
-    let rect = row.with_max_x(row.right() - 48.0);
-    let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(10), theme::BG);
-    if let Some(v) = view.value {
-        // The head rests in the middle and goes both ways.
-        let from = if source.centred() { 0.5 } else { 0.0 };
-        let x = |v: f32| rect.left() + rect.width() * v;
-        let bar = egui::Rect::from_x_y_ranges(x(v.min(from))..=x(v.max(from)), rect.y_range());
-        p.rect_filled(bar, CornerRadius::same(10), if on { theme::CYAN } else { theme::LINE });
+    if source == Source::HeadTilt {
+        let mut level = session.edit(i, |c| c.level);
+        if kit::switch(ui, &mut level, "Ignore phone tilt", "Only your head counts, however the phone leans") {
+            session.edit(i, |c| c.level = level);
+        }
     }
-    let sent = view.midi.map_or("–".into(), |v| v.to_string());
-    p.text(row.right_center() - vec2(4.0, 0.0), Align2::RIGHT_CENTER, sent, FontId::proportional(17.0), theme::TEXT);
-    ui.add_space(4.0);
+    if let Some((end, to)) = meter(ui, i, source, &view, on) {
+        session.move_end(i, end, to);
+    }
     let mut message = None;
     ui.columns(2, |ui| {
         for (column, (end, label)) in [(End::Rest, rest), (End::Full, full)].into_iter().enumerate() {
@@ -161,6 +156,56 @@ fn control(app: &mut App, ui: &mut Ui, i: usize, source: Source) {
             session.edit(i, |c| c.channel = channel);
         }
     });
+}
+
+/// The movement as the camera sees it, end to end, with a handle where the control's travel begins
+/// and one where it ends. Gives the end being dragged and the measurement it's dragged to.
+fn meter(ui: &mut Ui, i: usize, source: Source, view: &View, on: bool) -> Option<(usize, f32)> {
+    /// Room for the handles' names under the bar.
+    const NAMES: f32 = 20.0;
+    const GRIP: f32 = 14.0;
+    let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0 + NAMES), Sense::drag());
+    let bar = egui::Rect::from_min_max(row.min, row.max - vec2(48.0, NAMES)).shrink2(vec2(GRIP / 2.0, 0.0));
+    let [lo, hi] = source.reach();
+    let x = |raw: f32| egui::remap_clamp(raw, lo..=hi, bar.left()..=bar.right());
+
+    // Which end is held, and how far from its middle: it doesn't jump to the finger.
+    let held = resp.id.with(("held", i));
+    if resp.drag_started() {
+        if let Some(at) = ui.input(|i| i.pointer.press_origin()) {
+            let end = usize::from((at.x - x(view.ends[1])).abs() < (at.x - x(view.ends[0])).abs());
+            ui.data_mut(|d| d.insert_temp(held, (end, x(view.ends[end]) - at.x)));
+        }
+    }
+    let drag = resp.dragged().then(|| ui.data(|d| d.get_temp::<(usize, f32)>(held))).flatten();
+    let moved = drag.zip(resp.interact_pointer_pos()).map(|((end, off), at)| (end, egui::remap_clamp(at.x + off, bar.x_range(), lo..=hi)));
+
+    let p = ui.painter();
+    let round = CornerRadius::same(8);
+    let part = |a: f32, b: f32| egui::Rect::from_x_y_ranges(a.min(b)..=a.max(b), bar.y_range()).shrink2(vec2(0.0, 8.0));
+    p.rect_filled(part(bar.left(), bar.right()), round, theme::BG);
+    let [bottom, top] = view.ends.map(x);
+    p.rect_filled(part(bottom, top), CornerRadius::ZERO, theme::LINE);
+    if let Some(raw) = view.raw {
+        let now = x(raw);
+        // The head rests in the middle and goes both ways.
+        let from = if source.centred() { (bottom + top) / 2.0 } else { bottom };
+        let inside = now.clamp(bottom.min(top), bottom.max(top));
+        p.rect_filled(part(from, inside), CornerRadius::ZERO, if on { theme::CYAN } else { theme::MUTED });
+        p.vline(now, part(now, now).y_range(), kit::line(2.0, theme::TEXT));
+    }
+    for (end, name) in ["min", "max"].into_iter().enumerate() {
+        let at = x(view.ends[end]);
+        let lit = drag.is_some_and(|d| d.0 == end);
+        let grip = egui::Rect::from_center_size(egui::pos2(at, bar.center().y), vec2(GRIP, bar.height()));
+        p.rect_filled(grip, CornerRadius::same(6), if lit { theme::CYAN } else { theme::TEXT });
+        p.vline(at, grip.shrink(14.0).y_range(), kit::line(2.0, theme::BG));
+        let color = if lit { theme::CYAN } else { theme::MUTED };
+        p.text(egui::pos2(at, row.bottom()), Align2::CENTER_BOTTOM, name, FontId::proportional(13.5), color);
+    }
+    let sent = view.midi.map_or("–".into(), |v| v.to_string());
+    p.text(egui::pos2(row.right() - 4.0, bar.center().y), Align2::RIGHT_CENTER, sent, FontId::proportional(17.0), theme::TEXT);
+    moved
 }
 
 fn options(app: &mut App, ui: &mut Ui) {

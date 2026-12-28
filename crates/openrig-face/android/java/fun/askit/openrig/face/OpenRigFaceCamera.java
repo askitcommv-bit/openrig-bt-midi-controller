@@ -5,6 +5,10 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.ImageFormat;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
@@ -42,9 +46,15 @@ public final class OpenRigFaceCamera {
     /** Loads the models; an empty string, or why they can't run. */
     static native String nativeOpen(long run, byte[] detector, byte[] points);
 
-    /** One picture. {@code ageNanos}: since the sensor began to take it. */
+    /**
+     * One picture. {@code ageNanos}: since the sensor began to take it; {@code middle}: about halfway
+     * through taking it, on the clock of {@link SystemClock#elapsedRealtimeNanos}.
+     */
     static native void nativeFrame(long run, ByteBuffer y, int yStride, ByteBuffer u, ByteBuffer v, int uvStride, int uvStep,
-            int width, int height, int quarterTurns, long ageNanos);
+            int width, int height, int quarterTurns, long ageNanos, int displayTurn, long middle);
+
+    /** Which way is up, in the device's axes; {@code at} on the same clock as {@code middle}. */
+    static native void nativeGravity(long run, long at, float x, float y, float z);
 
     static native void nativeFailed(long run, String why);
 
@@ -65,6 +75,16 @@ public final class OpenRigFaceCamera {
     private boolean bootClock;
     private int displayTurn;
     private long displayRead;
+    private long halfPicture;
+    private final SensorEventListener gravity = new SensorEventListener() {
+        @Override
+        public void onSensorChanged(SensorEvent e) {
+            if (!closed) nativeGravity(run, e.timestamp, e.values[0], e.values[1], e.values[2]);
+        }
+
+        @Override
+        public void onAccuracyChanged(Sensor s, int accuracy) {}
+    };
 
     private OpenRigFaceCamera(Context app, long run, int maxFps) {
         this.app = app;
@@ -100,10 +120,19 @@ public final class OpenRigFaceCamera {
                 fail(problem);
                 return;
             }
+            watchGravity();
             openCamera();
         } catch (Throwable e) {
             fail("The camera didn't open: " + e);
         }
+    }
+
+    /** The phone's own lean, on this thread too. Without the sensor the head is measured as it is. */
+    private void watchGravity() {
+        SensorManager sensors = (SensorManager) app.getSystemService(Context.SENSOR_SERVICE);
+        Sensor s = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY);
+        if (s == null) s = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        if (s != null) sensors.registerListener(gravity, s, 10_000, handler);
     }
 
     @SuppressLint("MissingPermission")
@@ -194,6 +223,7 @@ public final class OpenRigFaceCamera {
         b.addTarget(reader.getSurface());
         Range<Integer> rate = rate(about);
         if (rate != null) b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, rate);
+        halfPicture = 500_000_000L / (rate == null ? 30 : rate.getUpper());
         // Each of these can hold pictures back.
         b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF);
         b.set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_FAST);
@@ -224,9 +254,12 @@ public final class OpenRigFaceCamera {
         try (Image i = r.acquireLatestImage()) {
             if (i == null) return;
             long now = bootClock ? SystemClock.elapsedRealtimeNanos() : System.nanoTime();
+            long age = now - i.getTimestamp();
+            int shown = displayTurn();
             Image.Plane[] p = i.getPlanes();
             nativeFrame(run, p[0].getBuffer(), p[0].getRowStride(), p[1].getBuffer(), p[2].getBuffer(), p[1].getRowStride(), p[1].getPixelStride(),
-                    i.getWidth(), i.getHeight(), (sensorTurn + displayTurn()) % 4, now - i.getTimestamp());
+                    i.getWidth(), i.getHeight(), (sensorTurn + shown) % 4, age, shown,
+                    SystemClock.elapsedRealtimeNanos() - age + halfPicture);
         } catch (IllegalStateException e) {
             Log.w(TAG, "picture: " + e);
         }
@@ -262,6 +295,7 @@ public final class OpenRigFaceCamera {
     private void close() {
         if (closed) return;
         closed = true;
+        ((SensorManager) app.getSystemService(Context.SENSOR_SERVICE)).unregisterListener(gravity);
         if (device != null) device.close();
         if (reader != null) reader.close();
         nativeClosed(run);

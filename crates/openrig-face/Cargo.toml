@@ -1,7 +1,7 @@
 [package]
 name = "openrig-face"
 description = "Face movements as control values: finds a face in camera pictures on the device, and turns mouth opening and head tilt into smoothed values inside the player's own range"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 publish = false

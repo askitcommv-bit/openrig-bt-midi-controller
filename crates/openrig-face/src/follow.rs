@@ -16,6 +16,31 @@ impl Span {
         (rest.is_finite() && full.is_finite() && (full - rest).abs() >= source.min_span()).then_some(Self { rest, full })
     }
 
+    /// The measurements at the bottom and the top of the control's travel. A centred source rests
+    /// halfway between them.
+    pub fn ends(&self, source: Source) -> [f32; 2] {
+        if source.centred() {
+            let half = (self.full - self.rest).abs();
+            [self.rest - half, self.rest + half]
+        } else {
+            [self.rest, self.full]
+        }
+    }
+
+    /// Moves one end (0 the bottom, 1 the top) to `to`; the other stays. It stops before the two
+    /// get too close or change places.
+    pub fn with_end(&self, source: Source, end: usize, to: f32) -> Self {
+        let mut ends = self.ends(source);
+        let least = source.min_span() * if source.centred() { 2.0 } else { 1.0 };
+        let side = (ends[end] - ends[1 - end]).signum();
+        ends[end] = ends[1 - end] + side * ((to - ends[1 - end]) * side).max(least);
+        if source.centred() {
+            Self { rest: (ends[0] + ends[1]) / 2.0, full: ends[1] }
+        } else {
+            Self { rest: ends[0], full: ends[1] }
+        }
+    }
+
     /// Where `raw` sits on the control's travel, unclamped. A centred source rests at 0.5 and has
     /// the same reach both ways, always rising towards the picture's right.
     fn place(&self, source: Source, raw: f32) -> f32 {
@@ -136,6 +161,21 @@ mod tests {
                 assert!((v - want).abs() < 0.01, "{deg} degrees: {v}");
             }
         }
+    }
+
+    #[test]
+    fn one_end_moves_and_the_other_stays() {
+        let m = Span { rest: 0.1, full: 0.6 };
+        assert_eq!(m.with_end(Source::Mouth, 1, 0.8).ends(Source::Mouth), [0.1, 0.8]);
+        let close = m.with_end(Source::Mouth, 0, 0.9).ends(Source::Mouth);
+        assert!((close[0] - 0.48).abs() < 1e-4 && close[1] == 0.6, "stops short of the other end: {close:?}");
+        let t = Span { rest: 0.0, full: 20.0 }.with_end(Source::HeadTilt, 0, -30.0);
+        assert_eq!((t.ends(Source::HeadTilt), t.rest), ([-30.0, 20.0], -5.0));
+        assert_eq!(t.with_end(Source::HeadTilt, 1, -40.0).ends(Source::HeadTilt), [-30.0, -18.0]);
+        // Set by tilting to the other side: the same ends.
+        assert_eq!(Span { rest: 0.0, full: -20.0 }.ends(Source::HeadTilt), [-20.0, 20.0]);
+        let back = Span { rest: 0.6, full: 0.1 }.with_end(Source::Mouth, 1, 0.9).ends(Source::Mouth);
+        assert!(back[0] == 0.6 && (back[1] - 0.48).abs() < 1e-4, "a reversed range stays reversed: {back:?}");
     }
 
     #[test]

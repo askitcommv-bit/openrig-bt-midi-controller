@@ -7,9 +7,9 @@
 //! The app's APK needs: this crate's `android/java`, `android/libs.psd1` (LiteRT and the models),
 //! and the `CAMERA` permission, granted before [`start`].
 
-use crate::{litert::LiteRt, Points, Tracker, Yuv};
+use crate::{litert::LiteRt, Level, Points, Tracker, Yuv};
 use jni::objects::{GlobalRef, JByteArray, JByteBuffer, JClass, JObject, JString, JValue};
-use jni::sys::{jint, jlong, jstring};
+use jni::sys::{jfloat, jint, jlong, jstring};
 use jni::{JNIEnv, JavaVM, NativeMethod};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -25,6 +25,9 @@ const THREADS: i32 = 2;
 pub struct Frame {
     /// `None`: no face in it.
     pub points: Option<Points>,
+    /// How far the phone leaned when it was taken ([`Level::lean_at`]): `points.turned(-lean)` is
+    /// the face as seen by a level phone. `None` without a gravity sensor.
+    pub lean: Option<f32>,
     /// From the sensor starting on the picture to the app having it.
     pub camera: Duration,
     /// Finding the face points in it.
@@ -46,6 +49,7 @@ struct Run {
     id: i64,
     on_event: OnEvent,
     tracker: Option<Tracker<LiteRt>>,
+    level: Level,
 }
 
 /// The newest run's number; pictures of an older one are dropped.
@@ -63,7 +67,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// thread, for every picture.
 pub fn start(max_fps: i32, on_event: impl FnMut(Event) + Send + 'static) -> Result<(), String> {
     let id = NEWEST.fetch_add(1, Ordering::SeqCst) + 1;
-    *lock(&STARTING) = Some(Run { id, on_event: Box::new(on_event), tracker: None });
+    *lock(&STARTING) = Some(Run { id, on_event: Box::new(on_event), tracker: None, level: Level::default() });
     call("start", "(Landroid/content/Context;JI)V", |j| vec![JValue::Object(j.context.as_obj()), JValue::Long(id), JValue::Int(max_fps)])
 }
 
@@ -113,7 +117,8 @@ fn init() -> Result<Java, String> {
             &class,
             &[
                 native("nativeOpen", "(J[B[B)Ljava/lang/String;", native_open as *mut _),
-                native("nativeFrame", "(JLjava/nio/ByteBuffer;ILjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;IIIIIJ)V", native_frame as *mut _),
+                native("nativeFrame", "(JLjava/nio/ByteBuffer;ILjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;IIIIIJIJ)V", native_frame as *mut _),
+                native("nativeGravity", "(JJFFF)V", native_gravity as *mut _),
                 native("nativeFailed", "(JLjava/lang/String;)V", native_failed as *mut _),
                 native("nativeClosed", "(J)V", native_closed as *mut _),
             ],
@@ -161,6 +166,8 @@ extern "system" fn native_frame<'l>(
     height: jint,
     turn: jint,
     age: jlong,
+    display_turn: jint,
+    middle: jlong,
 ) {
     let arrived = Instant::now();
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -179,10 +186,17 @@ extern "system" fn native_frame<'l>(
         let Some(tracker) = run.tracker.as_mut() else { return };
         // The mesh is in pixels already.
         let points = tracker.next(&picture, turn as u8).and_then(|f| Points::from_mesh(&f.mesh, 1.0, 1.0));
+        let lean = run.level.lean_at(middle, display_turn as u8);
         let camera = Duration::from_nanos(age.max(0) as u64);
         let taken = arrived.checked_sub(camera).unwrap_or(arrived);
-        (run.on_event)(Event::Frame(Frame { points, camera, tracking: arrived.elapsed(), taken }));
+        (run.on_event)(Event::Frame(Frame { points, lean, camera, tracking: arrived.elapsed(), taken }));
     }));
+}
+
+extern "system" fn native_gravity<'l>(_: JNIEnv<'l>, _: JClass<'l>, id: jlong, at: jlong, x: jfloat, y: jfloat, z: jfloat) {
+    if let Some(run) = lock(&RUNNING).as_mut().filter(|r| r.id == id) {
+        run.level.push(at, [x, y, z]);
+    }
 }
 
 extern "system" fn native_failed<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, id: jlong, why: JString<'l>) {

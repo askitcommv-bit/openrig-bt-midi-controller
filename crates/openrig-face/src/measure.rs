@@ -33,6 +33,20 @@ impl Points {
         let [upper_lip, lower_lip, left_eye, right_eye, brow_centre, nose_base] = p;
         Some(Self { upper_lip, lower_lip, left_eye, right_eye, brow_centre, nose_base })
     }
+
+    /// The same face with the picture turned clockwise by `degrees`.
+    pub fn turned(&self, degrees: f32) -> Self {
+        let (s, c) = degrees.to_radians().sin_cos();
+        let t = |[x, y]: [f32; 2]| [x * c - y * s, x * s + y * c];
+        Self {
+            upper_lip: t(self.upper_lip),
+            lower_lip: t(self.lower_lip),
+            left_eye: t(self.left_eye),
+            right_eye: t(self.right_eye),
+            brow_centre: t(self.brow_centre),
+            nose_base: t(self.nose_base),
+        }
+    }
 }
 
 /// A movement a control can follow.
@@ -68,6 +82,14 @@ impl Source {
         match self {
             Source::Mouth => 0.12,
             Source::HeadTilt => 6.0,
+        }
+    }
+
+    /// The measurements a meter should show, from end to end: a bit past what a face can do.
+    pub fn reach(self) -> [f32; 2] {
+        match self {
+            Source::Mouth => [0.0, 1.0],
+            Source::HeadTilt => [-45.0, 45.0],
         }
     }
 
