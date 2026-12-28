@@ -288,14 +288,16 @@ fn face(p: &Painter, r: Rect, m: &Motion, v: f32, sight: Sight, color: Color32) 
     let at = |x: f32, y: f32| c + vec2(x * cos - y * sin, x * sin + y * cos) * s;
     let line = kit::line((s * 0.09).max(1.0), color);
     let oval = |y: f32, w: f32, h: f32| -> Vec<Pos2> {
-        (0..=32).map(|i| (i as f32 / 16.0 * PI).sin_cos()).map(|(sin, cos)| at(cos * w, y + sin * h)).collect()
+        (0..32).map(|i| (i as f32 / 16.0 * PI).sin_cos()).map(|(sin, cos)| at(cos * w, y + sin * h)).collect()
     };
-    let head = oval(0.0, 0.76, 0.94);
+    let mut head = oval(0.0, 0.76, 0.94);
     match sight {
         Sight::Asleep => {
             p.add(Shape::closed_line(head, line));
         }
         Sight::Looking => {
+            // Only an open line needs its first point again: a closed one draws a stripe there.
+            head.push(head[0]);
             p.extend(Shape::dashed_line(&head, line, s * 0.24, s * 0.18));
         }
         Sight::Tracking => {
@@ -365,8 +367,14 @@ fn motion(p: &Painter, r: Rect, c: &Control, color: Color32, m: &Motion, st: &Ct
     }
     let b = kit::fit_text(p, badge, size * 0.8, 9.0, bar.width() * 0.45, live);
     let badge_w = b.size().x;
-    p.galley(pos2(inner.right() - badge_w, inner.top()), b, live);
-    let g = kit::fit_text(p, title, size, 9.0, (bar.width() - badge_w - 6.0).max(10.0), theme::TEXT);
+    let beside = (bar.width() - badge_w - 6.0).max(10.0);
+    let mut g = kit::fit_text(p, title, size, 9.0, beside, theme::TEXT);
+    if g.size().x <= beside {
+        p.galley(pos2(inner.right() - badge_w, inner.top()), b, live);
+    } else {
+        // Too small for both: the face and the colours say on or off already.
+        g = kit::fit_text(p, title, size, 9.0, bar.width(), theme::TEXT);
+    }
     p.galley(pos2(bar.left(), inner.top()), g, theme::TEXT);
     if inner.bottom() - bar.bottom() < size {
         return;
@@ -381,7 +389,11 @@ fn motion(p: &Painter, r: Rect, c: &Control, color: Color32, m: &Motion, st: &Ct
         "Tap to switch on".to_string()
     };
     let fg = if on { theme::TEXT } else { theme::MUTED };
-    let g = kit::fit_text(p, &detail, if on && !blind { size } else { size * 0.75 }, 9.0, bar.width(), fg);
+    let mut g = kit::fit_text(p, &detail, if on && !blind { size } else { size * 0.75 }, 9.0, bar.width(), fg);
+    if g.size().x > bar.width() {
+        let short = if blind { "No face".to_string() } else if on || o.show_midi { midi::describe_continuous(target) } else { "Tap".to_string() };
+        g = kit::fit_text(p, if on && !blind { value } else { &short }, size * 0.75, 9.0, bar.width(), fg);
+    }
     p.galley(pos2(bar.left(), inner.bottom() - g.size().y), g, fg);
 }
 
@@ -392,5 +404,32 @@ pub fn preview(p: &Painter, area: Rect, controls: &[Control], now: Instant) {
     for c in controls {
         let r = Rect::from_min_size(pos2(area.left() + c.rect.x * area.width(), area.top() + c.rect.y * area.height()), vec2(c.rect.w * area.width(), c.rect.h * area.height()));
         control(p, r.shrink(0.5), c, &CtlState::default(), o);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every way the face can be drawn stays inside its box: no stray lines from the outline.
+    #[test]
+    fn the_face_has_no_stripes() {
+        let ctx = egui::Context::default();
+        let r = Rect::from_center_size(pos2(217.3, 143.7), vec2(48.0, 48.0));
+        for source in [Source::Mouth, Source::HeadTilt] {
+            let m = Motion::new(source);
+            for sight in [Sight::Asleep, Sight::Looking, Sight::Tracking] {
+                for i in 0..=100 {
+                    let out = ctx.run(Default::default(), |ctx| face(&ctx.debug_painter(), r, &m, i as f32 / 100.0, sight, Color32::RED));
+                    for shape in ctx.tessellate(out.shapes, 2.0) {
+                        let egui::epaint::Primitive::Mesh(mesh) = shape.primitive else { continue };
+                        for v in mesh.vertices {
+                            let far = (v.pos - r.center()).length();
+                            assert!(far <= 26.0, "{source:?} {sight:?} at {i}%: {far} from the middle");
+                        }
+                    }
+                }
+            }
+        }
     }
 }
