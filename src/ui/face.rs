@@ -216,6 +216,11 @@ fn options(app: &mut App, ui: &mut Ui) {
         app.face.session.set_response(response);
     }
     ui.add_space(6.0);
+    let mut ahead = app.face.session.ahead();
+    if kit::switch(ui, &mut ahead, "Look ahead", "Guesses where a movement is heading, to hide the camera's delay") {
+        app.face.session.set_ahead(ahead);
+    }
+    ui.add_space(6.0);
     ui.label(RichText::new("Camera speed").size(16.0));
     let mut fps = app.face.max_fps;
     if kit::segmented(ui, &mut fps, &[(30, "30 a second"), (60, "60 if it can")]) {

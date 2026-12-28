@@ -5,7 +5,7 @@ members = ["crates/openrig-face"]
 name = "openrig-bt-midi"
 description = "OpenRig BT Midi (by askit.fun): a phone or tablet as a standalone Bluetooth LE MIDI controller you design: pads, faders, knobs, XY pads and tilt, placed, sized, labelled and coloured as you like, for any BLE MIDI host"
 edition = "2021"
-version = "0.2.0-t002"
+version = "0.2.0-t003"
 license = "MIT OR Apache-2.0"
 publish = false
 
@@ -56,6 +56,10 @@ opt-level = "s"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# Runs for every camera picture: built for speed, not size.
+[profile.release.package.openrig-face]
+opt-level = 3
 
 [patch.crates-io]
 # Fixes mediump (fp16) UV quantization in GLES shaders that corrupts font rendering on ARM Mali GPUs.

@@ -41,11 +41,15 @@ pub struct Tracker<M> {
     input: Vec<f32>,
     /// The detector ran for the last picture.
     pub searched: bool,
+    /// Degrees a level line is turned in the upright picture ([`crate::Level`]): the detector only
+    /// knows faces that are about upright, so it looks along this. A face is found however the
+    /// phone is held.
+    pub lean: f32,
 }
 
 impl<M: Models> Tracker<M> {
     pub fn new(models: M) -> Self {
-        Self { models, look: None, input: Vec::new(), searched: false }
+        Self { models, look: None, input: Vec::new(), searched: false, lean: 0.0 }
     }
 
     /// The face in `picture`, which needs turning `turn` quarter turns clockwise to be upright.
@@ -69,7 +73,7 @@ impl<M: Models> Tracker<M> {
 
     fn search(&mut self, picture: &Yuv, turn: u8) -> Option<Square> {
         let (w, h) = (picture.width as f32, picture.height as f32);
-        let whole = Square { centre: [w / 2.0, h / 2.0], side: w.max(h), angle: -FRAC_PI_2 * f32::from(turn % 4) };
+        let whole = Square { centre: [w / 2.0, h / 2.0], side: w.max(h), angle: self.lean.to_radians() - FRAC_PI_2 * f32::from(turn % 4) };
         picture.cut(&whole, DETECTOR_SIZE, Outside::Black, [-1.0, 1.0], &mut self.input);
         let (boxes, scores) = self.models.detect(&self.input)?;
         let found = best_box(boxes, scores)?;
@@ -236,6 +240,17 @@ mod tests {
             assert!((a[1] - b[1]).abs() < 0.01 && b[0] > a[0], "turn {turn}: {a:?} {b:?}");
             assert!(chin[1] > top[1], "turn {turn}");
         }
+    }
+
+    #[test]
+    fn it_searches_along_the_horizon() {
+        let (y, uv) = (vec![90; 64 * 64], vec![128; 32 * 32]);
+        let mut t = Tracker::new(Fake::new());
+        t.lean = 90.0;
+        // The fake face is upright in whatever square it's shown: a sideways phone sees it turned.
+        let face = t.next(&grey(&y, &uv, 64, 64), 0).unwrap();
+        let [a, b] = [33, 263].map(|i| face.mesh[i]);
+        assert!((a[0] - b[0]).abs() < 0.01 && b[1] > a[1], "{a:?} {b:?}");
     }
 
     #[test]

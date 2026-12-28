@@ -9,6 +9,7 @@
 //! models and, on Android, the front camera. Pictures are used in memory and dropped: nothing here
 //! saves or sends them.
 
+mod ahead;
 #[cfg(all(target_os = "android", feature = "litert"))]
 pub mod camera;
 mod follow;
@@ -20,6 +21,7 @@ mod measure;
 mod smooth;
 mod track;
 
+pub use ahead::Ahead;
 pub use follow::{Follower, Lost, Output, Span};
 pub use image::{Outside, Square, Yuv};
 pub use level::Level;

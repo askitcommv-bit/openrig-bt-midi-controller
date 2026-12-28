@@ -1,6 +1,6 @@
 //! A control that follows one movement: the player's range, smoothing, and a lost face.
 
-use crate::{OneEuro, Points, Response, Source};
+use crate::{Ahead, OneEuro, Points, Response, Source};
 
 /// The player's own range, from "Set my range": the measurement at rest and at full reach.
 /// `full` may be below `rest` (a tilt to the other side).
@@ -81,6 +81,10 @@ pub struct Follower {
     pub span: Span,
     pub response: Response,
     pub lost: Lost,
+    /// Seconds to look ahead while the player moves ([`Ahead`]); 0 for not at all. The time from
+    /// the movement to its value makes up for exactly that delay.
+    pub ahead: f32,
+    guess: Ahead,
     filter: OneEuro,
     value: Option<f32>,
     seen: f64,
@@ -89,7 +93,7 @@ pub struct Follower {
 
 impl Follower {
     pub fn new(source: Source, span: Span) -> Self {
-        Self { source, span, response: Response::default(), lost: Lost::default(), filter: OneEuro::default(), value: None, seen: 0.0, updated: 0.0 }
+        Self { source, span, response: Response::default(), lost: Lost::default(), ahead: 0.0, guess: Ahead::default(), filter: OneEuro::default(), value: None, seen: 0.0, updated: 0.0 }
     }
 
     /// One camera frame taken at `t` seconds; `None` when it shows no face. Gives nothing until
@@ -101,12 +105,21 @@ impl Follower {
         if let Some(raw) = raw {
             if self.value.is_some() && t - self.seen > GRACE_S {
                 // Back after a real gap: carry on from the value being sent, without a jump.
+                self.guess.reset();
                 self.filter.reset();
                 self.filter.next(self.value.unwrap_or(0.0), t - f64::from(dt), self.response);
             }
             self.seen = t;
-            let x = self.span.place(self.source, raw).clamp(0.0, 1.0);
-            self.value = Some(self.filter.next(x, t, self.response).clamp(0.0, 1.0));
+            let place = self.span.place(self.source, raw);
+            let x = place.clamp(0.0, 1.0);
+            let mut value = self.filter.next(x, t, self.response);
+            let (guess, sure) = self.guess.next(place, t, self.ahead);
+            if self.ahead > 0.0 && sure > 0.0 {
+                // While moving, the measurement itself leads and the smoothing keeps up with it.
+                self.filter.catch_up(value + sure * (x - value));
+                value += sure * (guess.clamp(0.0, 1.0) - value);
+            }
+            self.value = Some(value.clamp(0.0, 1.0));
             return self.value.map(|value| Output { value, tracked: true });
         }
         let value = self.value?;
@@ -176,6 +189,53 @@ mod tests {
         assert_eq!(Span { rest: 0.0, full: -20.0 }.ends(Source::HeadTilt), [-20.0, 20.0]);
         let back = Span { rest: 0.6, full: 0.1 }.with_end(Source::Mouth, 1, 0.9).ends(Source::Mouth);
         assert!(back[0] == 0.6 && (back[1] - 0.48).abs() < 1e-4, "a reversed range stays reversed: {back:?}");
+    }
+
+    /// Opens the mouth from 20% to 80% in 0.2 s and stops, as people move (slow, fast, slow), with
+    /// a little tracker noise, at 60 pictures a second that take `late` seconds to arrive. Gives how
+    /// late the value passes the middle, and how far it shoots over, in the whole travel.
+    fn opening(response: Response, ahead: f32, late: f64) -> (f64, f32) {
+        let mut f = Follower::new(Source::Mouth, Span::new(Source::Mouth, 0.0, 1.0).unwrap());
+        (f.response, f.ahead) = (response, ahead);
+        let truth = |t: f64| {
+            let k = ((t - 1.0) / 0.2).clamp(0.0, 1.0) as f32;
+            0.2 + 0.6 * k * k * k * (10.0 - 15.0 * k + 6.0 * k * k)
+        };
+        let (mut passed, mut most, mut before) = (None, 0.0f32, 0.2);
+        for i in 0..120 {
+            let t = f64::from(i) / 60.0;
+            let noise = ((i * 7919 % 101) as f32 / 50.0 - 1.0) * 0.004;
+            let v = f.frame(Some(&face(60.0, truth(t) + noise, 0.0)), t).unwrap().value;
+            if passed.is_none() && v >= 0.5 {
+                // Between two pictures: where the line crosses the middle.
+                passed = Some(t - f64::from((v - 0.5) / (v - before)) / 60.0 + late - 1.1);
+            }
+            (most, before) = (most.max(v - 0.8), v);
+        }
+        (passed.unwrap(), most)
+    }
+
+    #[test]
+    fn looking_ahead_hides_most_of_the_delay() {
+        for response in [Response::Smooth, Response::Balanced, Response::Fast] {
+            let (plain, _) = opening(response, 0.0, 0.035);
+            let (late, over) = opening(response, 0.035, 0.035);
+            println!("{response:?}: {:.0} ms late without, {:.0} ms with, over by {over:.3}", plain * 1e3, late * 1e3);
+            assert!(late.abs() < 0.015 && late < plain / 2.0, "{response:?}: {plain} {late}");
+            assert!(over < 0.06, "{response:?} shoots over by {over}");
+        }
+    }
+
+    #[test]
+    fn looking_ahead_leaves_a_still_face_still() {
+        let (mut plain, mut ahead) = (mouth(), mouth());
+        ahead.ahead = 0.04;
+        for i in 0..300 {
+            let noise = ((i * 7919 % 101) as f32 / 50.0 - 1.0) * 0.004;
+            let (p, t) = (face(60.0, 0.35 + noise, 0.0), f64::from(i) / 60.0);
+            let [a, b] = [&mut plain, &mut ahead].map(|f| f.frame(Some(&p), t).unwrap().value);
+            assert!((a - b).abs() < 0.004, "picture {i}: {a} {b}");
+        }
     }
 
     #[test]

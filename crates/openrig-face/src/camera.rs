@@ -17,8 +17,30 @@ use std::time::{Duration, Instant};
 
 const JAVA_CLASS: &str = "fun.askit.openrig.face.OpenRigFaceCamera";
 const LIBRARY: &str = "libLiteRt.so";
-/// More threads than this wake the slow cores, which then hold the fast ones up.
-const THREADS: i32 = 2;
+/// One fast core stays free for everything else; more threads were no quicker.
+const THREADS: usize = 3;
+
+/// Keeps this thread, and the model threads it starts, on the fastest cores: one slow core among
+/// them holds all the others up. Gives how many threads to use.
+fn use_fast_cores() -> i32 {
+    extern "C" {
+        fn sched_setaffinity(pid: i32, size: usize, mask: *const u64) -> i32;
+    }
+    let speed = |i: usize| -> Option<u32> {
+        std::fs::read_to_string(format!("/sys/devices/system/cpu/cpu{i}/cpufreq/cpuinfo_max_freq")).ok()?.trim().parse().ok()
+    };
+    let mut cores: Vec<(u32, usize)> = (0..64).map_while(|i| Some((speed(i)?, i))).collect();
+    cores.sort_unstable_by(|a, b| b.cmp(a));
+    // Whole groups of equal cores, until there's one more than there are threads.
+    let Some(slowest) = cores.get(THREADS).or(cores.last()).map(|c| c.0) else { return 2 };
+    let fast: Vec<usize> = cores.iter().filter(|c| c.0 >= slowest).map(|c| c.1).collect();
+    let mask = fast.iter().fold(0u64, |m, i| m | 1 << i);
+    // SAFETY: Linux's call for the current thread (0), with a mask of the size given.
+    if unsafe { sched_setaffinity(0, size_of::<u64>(), &mask) } != 0 {
+        log::warn!("face: the fast cores aren't ours to pick");
+    }
+    THREADS.min(fast.len()) as i32
+}
 
 /// What one picture gave.
 #[derive(Debug, Clone, Copy)]
@@ -136,7 +158,7 @@ extern "system" fn native_open<'l>(env: JNIEnv<'l>, _: JClass<'l>, id: jlong, de
         };
         let models = (env.convert_byte_array(detector).map_err(|e| e.to_string()))
             .and_then(|d| Ok((d, env.convert_byte_array(points).map_err(|e| e.to_string())?)))
-            .and_then(|(d, p)| LiteRt::load(LIBRARY, &d, &p, THREADS));
+            .and_then(|(d, p)| LiteRt::load(LIBRARY, &d, &p, use_fast_cores()));
         let problem = match models {
             Ok(m) => {
                 run.tracker = Some(Tracker::new(m));
@@ -184,9 +206,10 @@ extern "system" fn native_frame<'l>(
         let mut running = lock(&RUNNING);
         let Some(run) = running.as_mut().filter(|r| r.id == id) else { return };
         let Some(tracker) = run.tracker.as_mut() else { return };
+        let lean = run.level.lean_at(middle, display_turn as u8);
+        tracker.lean = lean.unwrap_or(0.0);
         // The mesh is in pixels already.
         let points = tracker.next(&picture, turn as u8).and_then(|f| Points::from_mesh(&f.mesh, 1.0, 1.0));
-        let lean = run.level.lean_at(middle, display_turn as u8);
         let camera = Duration::from_nanos(age.max(0) as u64);
         let taken = arrived.checked_sub(camera).unwrap_or(arrived);
         (run.on_event)(Event::Frame(Frame { points, lean, camera, tracking: arrived.elapsed(), taken }));

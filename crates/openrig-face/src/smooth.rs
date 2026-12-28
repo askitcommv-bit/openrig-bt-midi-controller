@@ -40,6 +40,13 @@ impl OneEuro {
         self.last = None;
     }
 
+    /// Carries on from `x`, seen at the same time as the last value.
+    pub fn catch_up(&mut self, x: f32) {
+        if let Some((value, _, _)) = &mut self.last {
+            *value = x;
+        }
+    }
+
     /// The smoothed value for `x` seen at `t` seconds. Frames may come at any rate.
     pub fn next(&mut self, x: f32, t: f64, response: Response) -> f32 {
         let Some((value, speed, before)) = self.last else {

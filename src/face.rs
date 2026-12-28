@@ -14,6 +14,8 @@ pub const SOURCES: [Source; 2] = [Source::Mouth, Source::HeadTilt];
 const WINDOW: Duration = Duration::from_secs(3);
 /// No picture for this long: the camera hasn't started, or has stopped.
 const STALLED: Duration = Duration::from_secs(1);
+/// The furthest a movement is guessed ahead: further, and stops overshoot.
+const MOST_AHEAD: Duration = Duration::from_millis(35);
 
 /// One movement and the CC it sends.
 #[derive(Debug, Clone)]
@@ -123,6 +125,8 @@ pub struct View {
 struct Inner {
     controls: [Control; 2],
     samples: VecDeque<Sample>,
+    /// Guess where a movement is heading, to hide the camera's delay.
+    ahead: bool,
     failed: Option<String>,
     start: Instant,
     logged: Instant,
@@ -137,7 +141,7 @@ impl Session {
         // CC 102 and 103: undefined in the MIDI spec and in OpenRig's default maps (20 to 23 change
         // presets there), so nothing reacts until it's assigned.
         let controls = [Control::new(SOURCES[0], 102), Control::new(SOURCES[1], 103)];
-        Session(Arc::new(Mutex::new(Inner { controls, samples: VecDeque::new(), failed: None, start: now, logged: now })))
+        Session(Arc::new(Mutex::new(Inner { controls, samples: VecDeque::new(), ahead: true, failed: None, start: now, logged: now })))
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -150,7 +154,9 @@ impl Session {
     pub fn frame(&self, points: Option<&Points>, lean: Option<f32>, taken: Instant, camera: Duration, tracking: Duration, mut send: impl FnMut(&[u8])) {
         let mut s = self.lock();
         let t = taken.saturating_duration_since(s.start).as_secs_f64();
+        let ahead = if s.ahead { (camera + tracking).min(MOST_AHEAD).as_secs_f32() } else { 0.0 };
         for c in &mut s.controls {
+            c.follower.ahead = ahead;
             if let Some(msg) = c.frame(points, lean, t) {
                 send(&msg);
             }
@@ -173,7 +179,9 @@ impl Session {
                     *r = [r[0].min(v), r[1].max(v)];
                 }
             }
-            log::info!("face tilt: picture {:.1?}, phone {:.1?}, head {:.1?}", spread[0], spread[1], spread[2]);
+            if spread[0][0] <= spread[0][1] {
+                log::info!("face tilt: picture {:.1?}, phone {:.1?}, head {:.1?}", spread[0], spread[1], spread[2]);
+            }
         }
     }
 
@@ -204,6 +212,14 @@ impl Session {
     /// A control's settings, changed in place.
     pub fn edit<R>(&self, i: usize, change: impl FnOnce(&mut Control) -> R) -> R {
         change(&mut self.lock().controls[i])
+    }
+
+    pub fn ahead(&self) -> bool {
+        self.lock().ahead
+    }
+
+    pub fn set_ahead(&self, on: bool) {
+        self.lock().ahead = on;
     }
 
     pub fn set_response(&self, r: Response) {
@@ -348,7 +364,7 @@ mod tests {
         let sent = play(&s, &mut t, 60, Some(pretend_face(0.8, 0.0)));
         assert_eq!(s.view(0).midi, Some(127));
         assert!(sent.iter().all(|m| m[..2] == [0xB0, 102]), "the still head sends nothing: {sent:?}");
-        assert!(sent.windows(2).all(|w| w[1][2] > w[0][2]), "only upwards: {sent:?}");
+        assert!(sent.windows(2).all(|w| w[1][2] + 3 > w[0][2]), "upwards, bar a step back: {sent:?}");
     }
 
     #[test]

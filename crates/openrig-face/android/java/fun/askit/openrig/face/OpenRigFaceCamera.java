@@ -16,11 +16,15 @@ import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.params.StreamConfigurationMap;
+import android.hardware.camera2.CaptureResult;
+import android.hardware.camera2.TotalCaptureResult;
 import android.hardware.display.DisplayManager;
 import android.media.Image;
 import android.media.ImageReader;
 import android.os.Handler;
+import android.os.Build;
 import android.os.HandlerThread;
+import android.os.PerformanceHintManager;
 import android.os.Process;
 import android.os.SystemClock;
 import android.util.Log;
@@ -28,9 +32,12 @@ import android.util.Range;
 import android.util.Size;
 import android.view.Display;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * The front camera for openrig-face's {@code camera}: small YUV pictures, the newest one only,
@@ -76,6 +83,8 @@ public final class OpenRigFaceCamera {
     private int displayTurn;
     private long displayRead;
     private long halfPicture;
+    private Boost boost;
+    private long told;
     private final SensorEventListener gravity = new SensorEventListener() {
         @Override
         public void onSensorChanged(SensorEvent e) {
@@ -115,15 +124,60 @@ public final class OpenRigFaceCamera {
                 fail("The camera isn't allowed yet");
                 return;
             }
+            Set<Integer> before = threads();
             String problem = nativeOpen(run, asset("face_detector.tflite"), asset("face_landmarks_detector.tflite"));
             if (!problem.isEmpty()) {
                 fail(problem);
                 return;
             }
+            Set<Integer> ours = threads();
+            ours.removeAll(before);
+            ours.add(Process.myTid());
+            if (Build.VERSION.SDK_INT >= 31) boost = Boost.start(app, ours);
             watchGravity();
             openCamera();
         } catch (Throwable e) {
             fail("The camera didn't open: " + e);
+        }
+    }
+
+    /** The process's threads: the models' own are the ones that appear when they load. */
+    private static Set<Integer> threads() {
+        Set<Integer> all = new HashSet<>();
+        String[] names = new File("/proc/self/task").list();
+        if (names != null) for (String n : names) all.add(Integer.parseInt(n));
+        return all;
+    }
+
+    /**
+     * Tells Android how long a picture takes and how long it should: without that it lowers the
+     * processor's speed between pictures, and every picture takes about twice as long.
+     */
+    @android.annotation.TargetApi(31)
+    private static final class Boost {
+        private static final long WANTED_NANOS = 5_000_000;
+        private final PerformanceHintManager.Session session;
+
+        private Boost(PerformanceHintManager.Session s) {
+            session = s;
+        }
+
+        static Boost start(Context app, Set<Integer> threads) {
+            PerformanceHintManager m = app.getSystemService(PerformanceHintManager.class);
+            int[] ids = new int[threads.size()];
+            int n = 0;
+            for (int id : threads) ids[n++] = id;
+            PerformanceHintManager.Session s = m == null ? null : m.createHintSession(ids, WANTED_NANOS);
+            Log.i(TAG, "processor speed hints " + (s == null ? "not available" : "on for " + n + " threads"));
+            return s == null ? null : new Boost(s);
+        }
+
+        void took(long nanos) {
+            if (nanos > 0) session.reportActualWorkDuration(nanos);
+        }
+
+        void stop() {
+            session.close();
         }
     }
 
@@ -226,8 +280,10 @@ public final class OpenRigFaceCamera {
         halfPicture = 500_000_000L / (rate == null ? 30 : rate.getUpper());
         // Each of these can hold pictures back.
         b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF);
-        b.set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_FAST);
-        b.set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_FAST);
+        b.set(CaptureRequest.NOISE_REDUCTION_MODE, mode(about, CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES,
+                CaptureRequest.NOISE_REDUCTION_MODE_OFF, CaptureRequest.NOISE_REDUCTION_MODE_FAST));
+        b.set(CaptureRequest.EDGE_MODE, mode(about, CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES,
+                CaptureRequest.EDGE_MODE_OFF, CaptureRequest.EDGE_MODE_FAST));
         Log.i(TAG, "camera " + device.getId() + " " + reader.getWidth() + "x" + reader.getHeight() + " fps " + rate + " sensor turn " + sensorTurn
                 + (bootClock ? "" : " (sensor clock is approximate)"));
         device.createCaptureSession(Collections.singletonList(reader.getSurface()), new CameraCaptureSession.StateCallback() {
@@ -236,7 +292,7 @@ public final class OpenRigFaceCamera {
                 if (closed) return;
                 session = s;
                 try {
-                    s.setRepeatingRequest(b.build(), null, handler);
+                    s.setRepeatingRequest(b.build(), light, handler);
                 } catch (Throwable e) {
                     fail("The camera didn't start: " + e);
                 }
@@ -249,6 +305,27 @@ public final class OpenRigFaceCamera {
         }, handler);
     }
 
+    /** {@code wanted} where the camera has it. */
+    private static int mode(CameraCharacteristics about, CameraCharacteristics.Key<int[]> key, int wanted, int otherwise) {
+        int[] all = about.get(key);
+        if (all != null) for (int m : all) if (m == wanted) return wanted;
+        return otherwise;
+    }
+
+    /** Logs what the camera's own time is made of, now and then. */
+    private final CameraCaptureSession.CaptureCallback light = new CameraCaptureSession.CaptureCallback() {
+        @Override
+        public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest q, TotalCaptureResult r) {
+            long now = SystemClock.uptimeMillis();
+            if (now - told < 3000) return;
+            told = now;
+            Long open = r.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+            Long read = r.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW);
+            Log.i(TAG, "light " + (open == null ? "?" : open / 1000) + " us, read-out " + (read == null ? "?" : read / 1000) + " us, iso "
+                    + r.get(CaptureResult.SENSOR_SENSITIVITY));
+        }
+    };
+
     private void picture(ImageReader r) {
         if (closed) return;
         try (Image i = r.acquireLatestImage()) {
@@ -260,6 +337,7 @@ public final class OpenRigFaceCamera {
             nativeFrame(run, p[0].getBuffer(), p[0].getRowStride(), p[1].getBuffer(), p[2].getBuffer(), p[1].getRowStride(), p[1].getPixelStride(),
                     i.getWidth(), i.getHeight(), (sensorTurn + shown) % 4, age, shown,
                     SystemClock.elapsedRealtimeNanos() - age + halfPicture);
+            if (boost != null) boost.took((bootClock ? SystemClock.elapsedRealtimeNanos() : System.nanoTime()) - now);
         } catch (IllegalStateException e) {
             Log.w(TAG, "picture: " + e);
         }
@@ -296,6 +374,7 @@ public final class OpenRigFaceCamera {
         if (closed) return;
         closed = true;
         ((SensorManager) app.getSystemService(Context.SENSOR_SERVICE)).unregisterListener(gravity);
+        if (boost != null) boost.stop();
         if (device != null) device.close();
         if (reader != null) reader.close();
         nativeClosed(run);
