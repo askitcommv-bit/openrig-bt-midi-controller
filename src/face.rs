@@ -15,7 +15,7 @@ const WINDOW: Duration = Duration::from_secs(3);
 /// No picture for this long: the camera hasn't started, or has stopped.
 const STALLED: Duration = Duration::from_secs(1);
 /// The furthest a movement is guessed ahead: further, and stops overshoot.
-const MOST_AHEAD: Duration = Duration::from_millis(35);
+const MOST_AHEAD: Duration = Duration::from_millis(45);
 
 /// One movement and the CC it sends.
 #[derive(Debug, Clone)]

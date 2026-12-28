@@ -188,10 +188,8 @@ fn meter(ui: &mut Ui, i: usize, source: Source, view: &View, on: bool) -> Option
     p.rect_filled(part(bottom, top), CornerRadius::ZERO, theme::LINE);
     if let Some(raw) = view.raw {
         let now = x(raw);
-        // The head rests in the middle and goes both ways.
-        let from = if source.centred() { (bottom + top) / 2.0 } else { bottom };
         let inside = now.clamp(bottom.min(top), bottom.max(top));
-        p.rect_filled(part(from, inside), CornerRadius::ZERO, if on { theme::CYAN } else { theme::MUTED });
+        p.rect_filled(part(bottom, inside), CornerRadius::ZERO, if on { theme::CYAN } else { theme::MUTED });
         p.vline(now, part(now, now).y_range(), kit::line(2.0, theme::TEXT));
     }
     for (end, name) in ["min", "max"].into_iter().enumerate() {

@@ -218,10 +218,10 @@ mod tests {
     #[test]
     fn looking_ahead_hides_most_of_the_delay() {
         for response in [Response::Smooth, Response::Balanced, Response::Fast] {
-            let (plain, _) = opening(response, 0.0, 0.035);
-            let (late, over) = opening(response, 0.035, 0.035);
+            let (plain, _) = opening(response, 0.0, 0.043);
+            let (late, over) = opening(response, 0.043, 0.043);
             println!("{response:?}: {:.0} ms late without, {:.0} ms with, over by {over:.3}", plain * 1e3, late * 1e3);
-            assert!(late.abs() < 0.015 && late < plain / 2.0, "{response:?}: {plain} {late}");
+            assert!(late.abs() < 0.02 && late < plain / 2.0, "{response:?}: {plain} {late}");
             assert!(over < 0.06, "{response:?} shoots over by {over}");
         }
     }

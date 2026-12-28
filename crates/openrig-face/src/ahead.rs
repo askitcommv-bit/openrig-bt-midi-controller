@@ -9,7 +9,7 @@ const RECENT_S: f64 = 0.12;
 /// Travel per second where looking ahead begins, and where it's fully on.
 const SPEEDS: [f32; 2] = [0.5, 1.6];
 /// The most a guess may leave the last measurement behind, of the whole travel.
-const MOST: f32 = 0.12;
+const MOST: f32 = 0.16;
 
 #[derive(Debug, Clone, Default)]
 pub struct Ahead {
