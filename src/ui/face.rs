@@ -131,6 +131,10 @@ fn control(app: &mut App, ui: &mut Ui, i: usize, source: Source) {
         if kit::switch(ui, &mut level, "Ignore phone tilt", "Only your head counts, however the phone leans") {
             session.edit(i, |c| c.level = level);
         }
+        let mut swapped = session.edit(i, |c| c.swapped());
+        if kit::switch(ui, &mut swapped, "Swap direction", "Tilting the other way raises the value") {
+            session.edit(i, |c| c.set_swapped(swapped));
+        }
     }
     if let Some((end, to)) = meter(ui, i, source, &view, on) {
         session.move_end(i, end, to);

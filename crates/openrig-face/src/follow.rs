@@ -79,6 +79,8 @@ const GLIDE_S: f32 = 0.6;
 pub struct Follower {
     pub source: Source,
     pub span: Span,
+    /// The movement runs the control the other way: its bottom and top trade places.
+    pub swapped: bool,
     pub response: Response,
     pub lost: Lost,
     /// Seconds to look ahead while the player moves ([`Ahead`]); 0 for not at all. The time from
@@ -93,7 +95,20 @@ pub struct Follower {
 
 impl Follower {
     pub fn new(source: Source, span: Span) -> Self {
-        Self { source, span, response: Response::default(), lost: Lost::default(), ahead: 0.0, guess: Ahead::default(), filter: OneEuro::default(), value: None, seen: 0.0, updated: 0.0 }
+        Self { source, span, swapped: false, response: Response::default(), lost: Lost::default(), ahead: 0.0, guess: Ahead::default(), filter: OneEuro::default(), value: None, seen: 0.0, updated: 0.0 }
+    }
+
+    /// The measurements at the bottom and the top of the control's travel.
+    pub fn ends(&self) -> [f32; 2] {
+        let [a, b] = self.span.ends(self.source);
+        if self.swapped { [b, a] } else { [a, b] }
+    }
+
+    /// Moves the bottom (0) or the top (1) of the control's travel to the measurement `to`.
+    pub fn move_end(&mut self, end: usize, to: f32) {
+        let [lo, hi] = self.source.reach();
+        let end = if self.swapped { 1 - end } else { end };
+        self.span = self.span.with_end(self.source, end, to.clamp(lo, hi));
     }
 
     /// One camera frame taken at `t` seconds; `None` when it shows no face. Gives nothing until
@@ -111,6 +126,7 @@ impl Follower {
             }
             self.seen = t;
             let place = self.span.place(self.source, raw);
+            let place = if self.swapped { 1.0 - place } else { place };
             let x = place.clamp(0.0, 1.0);
             let mut value = self.filter.next(x, t, self.response);
             let (guess, sure) = self.guess.next(place, t, self.ahead);
@@ -125,7 +141,7 @@ impl Follower {
         let value = self.value?;
         let gone = t - self.seen > GRACE_S;
         if gone && self.lost == Lost::BackToStart {
-            let start = if self.source.centred() { 0.5 } else { 0.0 };
+            let start = if self.source.centred() { 0.5 } else { f32::from(u8::from(self.swapped)) };
             let step = dt / GLIDE_S;
             self.value = Some(value + (start - value).clamp(-step, step));
         }
@@ -236,6 +252,22 @@ mod tests {
             let [a, b] = [&mut plain, &mut ahead].map(|f| f.frame(Some(&p), t).unwrap().value);
             assert!((a - b).abs() < 0.004, "picture {i}: {a} {b}");
         }
+    }
+
+    #[test]
+    fn swapped_runs_the_other_way() {
+        let mut f = Follower::new(Source::HeadTilt, Span::new(Source::HeadTilt, 0.0, 20.0).unwrap());
+        let mut t = 0.0;
+        let mut at = |f: &mut Follower, tilt: f32| feed(f, &mut t, 60, Some(face(60.0, 0.1, tilt))).unwrap().value;
+        let (left, right) = (at(&mut f, -10.0), at(&mut f, 10.0));
+        assert!((left - 0.25).abs() < 0.01 && (right - 0.75).abs() < 0.01, "{left} {right}");
+        f.swapped = true;
+        assert!((at(&mut f, -10.0) - right).abs() < 0.01 && (at(&mut f, 10.0) - left).abs() < 0.01);
+        assert!((at(&mut f, 0.0) - 0.5).abs() < 0.01, "straight stays in the middle");
+        // The ends are the control's: the bottom is now on the other side, and moves alone.
+        assert_eq!(f.ends(), [20.0, -20.0]);
+        f.move_end(0, 30.0);
+        assert_eq!(f.ends(), [30.0, -20.0]);
     }
 
     #[test]

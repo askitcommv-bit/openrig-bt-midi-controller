@@ -43,6 +43,15 @@ impl Control {
         Self { on: true, channel: 1, cc, level: source == Source::HeadTilt, follower: Follower::new(source, span), raw: None, value: None, sent: None }
     }
 
+    /// The movement runs its control the other way.
+    pub fn swapped(&self) -> bool {
+        self.follower.swapped
+    }
+
+    pub fn set_swapped(&mut self, on: bool) {
+        self.follower.swapped = on;
+    }
+
     /// Follows one picture. The CC message, when the value moved.
     fn frame(&mut self, points: Option<&Points>, lean: Option<f32>, t: f64) -> Option<[u8; 3]> {
         let levelled = points.zip(lean).filter(|_| self.level).map(|(p, lean)| p.turned(-lean));
@@ -206,7 +215,7 @@ impl Session {
 
     pub fn view(&self, i: usize) -> View {
         let c = &self.lock().controls[i];
-        View { raw: c.raw, ends: c.follower.span.ends(c.follower.source), midi: c.sent }
+        View { raw: c.raw, ends: c.follower.ends(), midi: c.sent }
     }
 
     /// A control's settings, changed in place.
@@ -230,9 +239,7 @@ impl Session {
 
     /// Moves the bottom (0) or top (1) of the control's travel to the measurement `to`.
     pub fn move_end(&self, i: usize, end: usize, to: f32) {
-        let f = &mut self.lock().controls[i].follower;
-        let [lo, hi] = f.source.reach();
-        f.span = f.span.with_end(f.source, end, to.clamp(lo, hi));
+        self.lock().controls[i].follower.move_end(end, to);
     }
 
     /// Takes the pose held right now as one end of the control's range.
@@ -421,6 +428,16 @@ mod tests {
         s.move_end(0, 1, 0.45);
         play(&s, &mut t, 90, Some(pretend_face(0.5, 0.0)));
         assert_eq!((s.view(0).midi, s.view(0).ends), (Some(127), [0.05, 0.45]));
+    }
+
+    #[test]
+    fn swapping_turns_the_values_around() {
+        let (s, mut t) = (Session::new(), Instant::now());
+        play(&s, &mut t, 90, Some(pretend_face(0.1, 25.0)));
+        assert_eq!((s.view(1).midi, s.view(1).ends), (Some(127), [-20.0, 20.0]));
+        s.edit(1, |c| c.set_swapped(true));
+        play(&s, &mut t, 90, Some(pretend_face(0.1, 25.0)));
+        assert_eq!((s.view(1).midi, s.view(1).ends), (Some(0), [20.0, -20.0]));
     }
 
     #[test]
