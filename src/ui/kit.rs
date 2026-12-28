@@ -45,6 +45,8 @@ pub fn style(ctx: &egui::Context) {
         s.text_styles.insert(egui::TextStyle::Small, FontId::proportional(13.0));
         s.text_styles.insert(egui::TextStyle::Heading, FontId::proportional(22.0));
         s.interaction.tooltip_delay = 0.6;
+        // A finger on a line of text scrolls the page instead of selecting the text.
+        s.interaction.selectable_labels = false;
         // Touch: no hover-only affordances.
         s.visuals.widgets.inactive.corner_radius = CornerRadius::same(RADIUS);
         s.visuals.widgets.hovered.corner_radius = CornerRadius::same(RADIUS);
